@@ -403,7 +403,7 @@ async def test_run_writes_file_when_content_range_has_non_ascii_digits(startServ
     assert (tmp_path / "test.bin").read_bytes() == content
 
 
-async def test_run_restarts_single_stream_when_lengthless_response_breaks(startServer, tmp_path):
+async def test_run_keeps_received_bytes_when_lengthless_response_breaks(startServer, tmp_path):
     content = buildFileContent(20_000)
     compressed = gzip.compress(content)
     compressedRange = buildRangeHandler(compressed)
@@ -418,18 +418,64 @@ async def test_run_restarts_single_stream_when_lengthless_response_breaks(startS
         response.enable_chunked_encoding()
         await response.prepare(request)
         await response.write(content[:5000])
-        if fullGets == 1:
-            request.transport.close()
-            return response
-        await response.write(content[5000:])
+        request.transport.close()
         return response
 
     url = await startServer(breaksOnce)
     task, step = buildStep(url, tmp_path, fileSize=len(compressed), subworkerCount=4)
 
-    await runStep(step)
+    with pytest.raises(TaskError, match="连接已中断"):
+        await runStep(step)
 
+    assert fullGets == 1
+    assert step.receivedBytes == 5000
+    assert (tmp_path / "test.bin").read_bytes() == content[:5000]
+
+
+async def test_run_keeps_received_bytes_when_non_range_stream_breaks(startServer, tmp_path):
+    content = buildFileContent(8000)
+    requests = 0
+
+    async def liveEnded(request: web.Request) -> web.StreamResponse:
+        nonlocal requests
+        requests += 1
+        if requests > 1:
+            return web.Response(status=404)
+        response = web.StreamResponse(status=200)
+        response.enable_chunked_encoding()
+        await response.prepare(request)
+        await response.write(content)
+        request.transport.close()
+        return response
+
+    url = await startServer(liveEnded)
+    task, step = buildStep(url, tmp_path, fileSize=SpecialFileSize.UNKNOWN, subworkerCount=1,
+                           canUseRangeRequests=False)
+
+    with pytest.raises(TaskError, match="连接已中断"):
+        await runStep(step)
+
+    assert requests == 1
+    assert step.receivedBytes == len(content)
     assert (tmp_path / "test.bin").read_bytes() == content
+
+
+async def test_run_does_not_truncate_existing_file_on_permanent_error(startServer, tmp_path):
+    existing = buildFileContent(4096)
+    path = tmp_path / "test.bin"
+    path.write_bytes(existing)
+
+    async def gone(request: web.Request) -> web.Response:
+        return web.Response(status=404)
+
+    url = await startServer(gone)
+    task, step = buildStep(url, tmp_path, fileSize=SpecialFileSize.UNKNOWN, subworkerCount=1,
+                           canUseRangeRequests=False)
+
+    with pytest.raises(TaskError, match="404"):
+        await runStep(step)
+
+    assert path.read_bytes() == existing
 
 
 async def test_run_stops_speed_up_when_server_rejects_new_connections(startServer, tmp_path):
@@ -474,6 +520,49 @@ async def test_run_finishes_when_rejection_arrives_after_left_subworker_ends(sta
         return web.Response(status=567, text="<html>blocked</html>")
 
     url = await startServer(slowRejection)
+    task, step = buildStep(url, tmp_path, fileSize=len(content), subworkerCount=2)
+
+    async with asyncio.timeout(3):
+        await runStep(step)
+
+    assert (tmp_path / "test.bin").read_bytes() == content
+
+
+async def test_run_exits_subworker_absorbed_during_write(startServer, tmp_path, monkeypatch):
+    from app.platform.file_writer import FileWriter
+    from features.http_pack import task as httpTaskModule
+
+    content = buildFileContent(20_000)
+    midpoint = len(content) // 2
+    rightWriting = asyncio.Event()
+    leftAbsorbed = asyncio.Event()
+
+    class CoordinatedWriter(FileWriter):
+
+        async def write(self, offset: int, data) -> None:
+            if offset == midpoint and not rightWriting.is_set():
+                rightWriting.set()
+                await leftAbsorbed.wait()
+            await super().write(offset, data)
+            if offset < midpoint <= offset + len(data):
+                leftAbsorbed.set()
+
+    async def chunkedRange(request: web.Request) -> web.StreamResponse:
+        first, _, last = request.headers.get("Range", f"bytes=0-{len(content) - 1}").removeprefix("bytes=").partition("-")
+        start, end = int(first), int(last) if last else len(content) - 1
+        headers = {"Content-Range": f"bytes {start}-{end}/{len(content)}"} if "Range" in request.headers else {}
+        response = web.StreamResponse(status=206 if headers else 200, headers=headers)
+        response.content_length = end - start + 1
+        await response.prepare(request)
+        if start == 0:
+            await rightWriting.wait()
+        for offset in range(start, end + 1, 4096):
+            await response.write(content[offset:min(offset + 4096, end + 1)])
+            await asyncio.sleep(0)
+        return response
+
+    monkeypatch.setattr(httpTaskModule, "FileWriter", CoordinatedWriter)
+    url = await startServer(chunkedRange)
     task, step = buildStep(url, tmp_path, fileSize=len(content), subworkerCount=2)
 
     async with asyncio.timeout(3):

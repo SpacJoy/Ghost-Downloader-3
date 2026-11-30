@@ -1,20 +1,17 @@
 from __future__ import annotations
 
+import gc
 import os
 import sys
 import traceback
 from contextlib import suppress
-from dataclasses import replace
 from typing import TYPE_CHECKING
 
 from app.config.paths import APP_DATA_DIR
 
 if TYPE_CHECKING:
-    from desktop_notifier.common import Notification
-    from app.models.task import Task
     from app.platform.application import Application
     from app.platform.instance import PrimaryInstance
-    from app.services.browser_service import PairRequest
 
 
 def _exceptionHook(exceptionType, value, tb):
@@ -39,15 +36,14 @@ def setupEnvironment() -> None:
         setupHiddenSubprocess()
 
     from app.view.qfw_patch import (
-        patchLinuxFrameless, patchMaskDialogAnimation, patchWindowsFrameless,
+        patchLinuxFrameless, patchMacFrameless, patchWindowsFrameless,
     )
-    # Wayland 上在绘制中截图会递归重绘，卡住合成器 #1017
-    if sys.platform != "linux":
-        patchMaskDialogAnimation()
-    else:
+    if sys.platform == "linux":
         patchLinuxFrameless()
-    if sys.platform == "win32":
+    elif sys.platform == "win32":
         patchWindowsFrameless()
+    elif sys.platform == "darwin":
+        patchMacFrameless()
     qconfig.load(f"{APP_DATA_DIR}/UserConfig.json", cfg)
 
     if cfg.dpiScale.value != 0:
@@ -65,9 +61,8 @@ def setupEnvironment() -> None:
 
 
 def startApp(application: Application, primaryInstance: PrimaryInstance, isSilent: bool = False) -> None:
-    from PySide6.QtCore import QPoint
-    from PySide6.QtGui import QGuiApplication, QIcon
-    from app.config.cfg import NoticeStyle, TaskPopupPlace, cfg
+    from PySide6.QtGui import QIcon
+    from app.config.cfg import cfg
     from app.view.dialogs.name_conflict import NameConflictPrompt
     from app.view.shell.clipboard_listener import ClipboardListener
     from app.signal_bus import signalBus
@@ -130,6 +125,11 @@ def startApp(application: Application, primaryInstance: PrimaryInstance, isSilen
     def onWindowDestroyed():
         nonlocal window
         window = None
+        from PySide6.QtGui import QPixmapCache
+        from app.view.components.labels import IconBodyLabel
+        QPixmapCache.clear()
+        IconBodyLabel.clearCache()
+        gc.collect()
         emptyWorkingSetIfIdle()
 
     def createWindow() -> MainWindow:
@@ -198,7 +198,7 @@ def startApp(application: Application, primaryInstance: PrimaryInstance, isSilen
         deleteBackupDir()
     elif sys.platform == "darwin":
         loadPacks(featureService, coroutineRunner, speedMeter)
-        createWindow().setupPacks()
+        show()
         engine.start()
         deleteBackupDir()
     else:
@@ -245,158 +245,30 @@ def startApp(application: Application, primaryInstance: PrimaryInstance, isSilen
         speedMeter.speedChanged.connect(lambda _: setLauncherProgress(taskService.overallProgress()))
 
     from app.platform.desktop_notification import (
-        Popup, PopupNotifier, PopupStack, SystemNotifier, buildClipboardRequest,
-        buildDiskSpaceInsufficient, buildPairRequest, buildParseFailed, buildTaskCompleted, buildTaskFailed,
-        createDoNotDisturb, playNotificationSound, toFileIcon,
+        buildClipboardRequest, buildPairRequest, buildParseFailed,
     )
-    systemNotifier = SystemNotifier(coroutineRunner.submit)
-    sendTo = {NoticeStyle.SYSTEM: systemNotifier.send, NoticeStyle.OFF: lambda _: None}
-    popupStack: PopupStack | None = None
-    popupNotifier: PopupNotifier | None = None
-    if NoticeStyle.POPUP in cfg.noticeStyle.options:
-        doNotDisturb = createDoNotDisturb()
-        popupStack = PopupStack(doNotDisturb)
-        popupNotifier = PopupNotifier(popupStack)
-        sendTo[NoticeStyle.POPUP] = popupNotifier.send
-        # 先于 onAboutToQuit 连接，engine.stop() 期间再来的 Notice 会被忽略
-        application.aboutToQuit.connect(doNotDisturb.close)
-        application.aboutToQuit.connect(popupStack.clear)
+    from app.view.shell.notifier import Notifier
 
-    def windowIsAway() -> bool:
-        return window is None or not window.isVisible() or window.isMinimized()
-
-    def onUrlsDetected(urls: list[str]) -> None:
-        if not cfg.isClipboardRequestEnabled.value or not windowIsAway() or popupNotifier is None:
-            show().addUrls(urls)
-            return
-        popupNotifier.send(buildClipboardRequest(urls, lambda: show().addUrls(urls)), "clipboard")
-
-    def onPairRequestChanged(request: PairRequest | None) -> None:
-        if request is None or not windowIsAway() or popupNotifier is None:
-            if popupStack is not None:
-                popupStack.close("pair")
-            if request is not None:
-                show().onPairRequested(request)
-            return
-        popupNotifier.send(buildPairRequest(
-            request, lambda: browserService.approvePair(request.requestId),
-            lambda: browserService.rejectPair(request.requestId)), "pair")
-
-    application.clipboardListener.urlsDetected.connect(onUrlsDetected)
-    browserService.pairRequestChanged.connect(onPairRequestChanged)
     activate = signalBus.activationRequested.emit
-
-    def sendNotice(notification: Notification) -> None:
-        if not cfg.isNoticeSoundEnabled.value:
-            notification = replace(notification, sound=None)
-        sendTo[cfg.noticeStyle.value](notification)
-
-    candidates: set[str] = set()
-    # 任务进度窗/完成窗是独立普通窗口，自己维护生命周期，不经过 PopupStack
-    taskWindows: dict[str, Popup] = {}
-    MAX_TASK_WINDOWS = 3
-
-    def toTaskWindowPos(window: Popup) -> QPoint:
-        # 任务窗是独立窗口，居中摆放；多个窗口依次错开一点，免得完全重叠
-        screen = QGuiApplication.primaryScreen()
-        if screen is None:
-            return QPoint(0, 0)
-        area = screen.availableGeometry()
-        step = 24 * min(len(taskWindows), 6)
-        # width() 受 setFixedWidth 约束，sizeHint().width() 会偏小，横向用 width()
-        return QPoint(area.center().x() - window.width() // 2 + step,
-                      area.center().y() - window.sizeHint().height() // 2 + step)
-
-    def removeTaskWindow(popupId: str) -> None:
-        window = taskWindows.pop(popupId, None)
-        if window is None:
-            return
-        # 窗口自己已经在走关闭流程时不要再 close 一次，否则事件重入
-        if not window.isExiting:
-            window.close()
-        window.deleteLater()
-
-    def bindTaskWindow(window: Popup, popupId: str, at: QPoint) -> None:
-        window.exited.connect(lambda: removeTaskWindow(popupId))
-        taskWindows[popupId] = window
-        window.move(at)
-        window.show()
-        window.raise_()
-
-    def showTaskPopup(task: Task) -> None:
-        popupId = f"task:{task.taskId}"
-        if (window := taskWindows.get(popupId)) is not None:
-            if window.isMinimized():
-                window.showNormal()
-            window.raise_()
-            return
-        from app.models.task import TaskStatus
-        from app.view.shell.task_popup import TaskCompletedPopup, TaskPopup
-        # 已下完的任务从右键菜单叫出来的是完成窗，不是进度窗
-        if task.status == TaskStatus.COMPLETED:
-            window = TaskCompletedPopup(task)
-            window.hasSound = False
-            bindTaskWindow(window, popupId, toTaskWindowPos(window))
-            return
-        # 只限制同时在跑的进度窗数量，完成窗留在屏幕上等用户自己关
-        if sum(1 for item in taskWindows.values() if isinstance(item, TaskPopup)) >= MAX_TASK_WINDOWS:
-            return
-        window = TaskPopup(task, taskService, speedMeter.speedChanged, plan)
-        bindTaskWindow(window, popupId, toTaskWindowPos(window))
-
-    def onTaskAdded(task: Task) -> None:
-        candidates.add(task.taskId)
-
-    def onTaskStarted(task: Task) -> None:
-        if task.taskId not in candidates:
-            return
-        candidates.discard(task.taskId)
-        if (cfg.noticeStyle.value != NoticeStyle.POPUP
-                or cfg.taskPopupPlace.value == TaskPopupPlace.OFF):
-            return
-        showTaskPopup(task)
-
-    def onTaskRemoved(taskId: str) -> None:
-        candidates.discard(taskId)
-        removeTaskWindow(f"task:{taskId}")
-
-    def onTaskCompleted(task: Task) -> None:
-        popupId = f"task:{task.taskId}"
-        # 已经在弹进度窗的任务，原地换成完成窗，不再叠一条系统通知
-        if (replaced := taskWindows.pop(popupId, None)) is None:
-            sendNotice(buildTaskCompleted(task, toFileIcon(task.outputPath)))
-            return
-        position = replaced.pos()
-        replaced.close()
-        replaced.deleteLater()
-        from app.view.shell.task_popup import TaskCompletedPopup
-        window = TaskCompletedPopup(task)
-        window.hasSound = cfg.isNoticeSoundEnabled.value
-        bindTaskWindow(window, popupId, position)
-        if window.hasSound:
-            playNotificationSound()
-
-    def onTaskFailed(task: Task) -> None:
-        popupId = f"task:{task.taskId}"
-        if taskWindows.get(popupId) is None:
-            return
-        removeTaskWindow(popupId)
-        sendNotice(buildTaskFailed(task, activate))
-
-    def closeTaskWindows() -> None:
-        for popupId in list(taskWindows):
-            removeTaskWindow(popupId)
-
-    application.aboutToQuit.connect(closeTaskWindows)
-    taskService.taskAdded.connect(onTaskAdded)
-    taskService.taskStarted.connect(onTaskStarted)
-    taskService.taskRemoved.connect(onTaskRemoved)
-    taskService.taskFailed.connect(onTaskFailed)
-    signalBus.taskPopupRequested.connect(showTaskPopup)
-    taskService.taskCompleted.connect(onTaskCompleted)
-    taskService.diskSpaceInsufficient.connect(
-        lambda free, needed: sendNotice(buildDiskSpaceInsufficient(free, needed, activate)))
-    engine.aria2RpcService.parseFailed.connect(lambda url, error: sendNotice(buildParseFailed(url, error, activate)))
+    notifier = Notifier(
+        taskService, speedMeter.speedChanged, coroutineRunner.submit, activate,
+        isWindowAway=lambda: window is None or not window.isVisible() or window.isMinimized(),
+        plan=plan,
+    )
+    signalBus.taskPopupRequested.connect(notifier.openTaskPopup)
+    engine.aria2RpcService.parseFailed.connect(
+        lambda url, error: notifier.send(buildParseFailed(url, error, activate)))
+    application.clipboardListener.urlsDetected.connect(lambda urls: notifier.request(
+        "clipboard",
+        buildClipboardRequest(urls, lambda: show().addUrls(urls)) if cfg.isClipboardRequestEnabled.value else None,
+        lambda: show().addUrls(urls),
+    ))
+    browserService.pairRequestChanged.connect(lambda req: notifier.request(
+        "pair",
+        buildPairRequest(req, lambda: browserService.approvePair(req.requestId),
+                         lambda: browserService.rejectPair(req.requestId)) if req else None,
+        (lambda: show().onPairRequested(req)) if req else None,
+    ))
 
     taskService.tasksAllCompleted.connect(emptyWorkingSetIfIdle)
 
@@ -422,6 +294,7 @@ def startApp(application: Application, primaryInstance: PrimaryInstance, isSilen
         with suppress(RuntimeError):
             application.aboutToQuit.disconnect(updateService.apply)
 
+    application.aboutToQuit.connect(notifier.close)
     application.aboutToQuit.connect(engine.stop)
     application.aboutToQuit.connect(updateService.apply)
     application.aboutToQuit.connect(coroutineRunner.stop)

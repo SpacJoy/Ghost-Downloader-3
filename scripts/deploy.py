@@ -26,6 +26,9 @@ EXCLUDED_PACKS = {"jack_yao"}
 PLATFORM_INCLUDE_PACKAGES = {
     "win32": ["winrt"],
 }
+PLATFORM_INCLUDE_MODULES = {
+    "win32": ["app.platform._sysio"],
+}
 # 应用不读 PDF 图像，也不需要虚拟键盘。只排除插件时 Nuitka 仍可能带入其依赖库，所以成对排除。
 PLATFORM_EXCLUDED_DLLS = {
     "win32": ["PySide6/qt-plugins/imageformats/qpdf.dll", "qt6pdf.dll"],
@@ -169,7 +172,8 @@ def findIncludes() -> tuple[list[str], list[str]]:
     qfwModules = findQfwModules([*appFiles, *featureFiles], PACKAGE_EXPORTS)
 
     packages = sorted(PLATFORM_INCLUDE_PACKAGES.get(sys.platform, []))
-    modules = sorted((featureModules - appModules) | set(EXTRA_INCLUDE_MODULES) | qfwModules)
+    platformModules = set(PLATFORM_INCLUDE_MODULES.get(sys.platform, []))
+    modules = sorted((featureModules - appModules) | set(EXTRA_INCLUDE_MODULES) | platformModules | qfwModules)
     return packages, modules
 
 
@@ -338,6 +342,15 @@ def main() -> int:
         raise SystemExit(f"--version 只能是数字点号，比如 4.6 或 4.6.1：{options.version}")
 
     os.chdir(REPO)
+
+    if sys.platform == "win32":
+        from scripts.build_sysio import buildSysio
+
+        buildSysio()
+        importlib.invalidate_caches()
+        spec = importlib.util.find_spec("app.platform._sysio")
+        if spec is None or not spec.origin or not spec.origin.endswith(".pyd"):
+            raise RuntimeError("app.platform._sysio .pyd extension was not built")
 
     args = buildArgs(options.version)
     command = ' '.join(args)

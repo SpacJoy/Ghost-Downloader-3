@@ -13,7 +13,7 @@
 _Avoid_: download、job；Name 不叫 title 或 filename；Output Folder 不叫 directory
 
 **Saved Tasks**:
-应用启动时从上次运行加载的 Task Record。
+应用启动时从上次运行加载的 Task Record。退出时处于 WAITING 或 RUNNING 且可暂停的 Task 在启动时自动继续；PAUSED 和 FAILED 的保持原状。
 
 **Task Files**:
 一个 Task 产生的下载文件和分片临时文件。
@@ -72,7 +72,7 @@ Task 的可暂停性，派生属性。取决于当前运行 Step 是否支持断
 _Avoid_: stop（指停止执行，不含转为完成）
 
 **Checksum**:
-用户为已完成成品按选定算法算出的校验值。每种算法各存一份，随 Task Record 持久化，重新下载时清空。
+用户为已完成的单文件成品按选定算法算出的校验值。每种算法各存一份，随 Task Record 持久化，重新下载或成品路径变化时清空。
 计算 Checksum 不是 Task Run，不改变 Task 状态。
 _Avoid_: hash、digest、哈希值
 
@@ -258,6 +258,9 @@ _Avoid_: 用绑定端口或任务句柄推断是否在监听
 
 **Clipboard Listener**:
 剪贴板监听器。监控剪贴板变化，把其中符合 Passive Capture 的链接通知出去。
+
+**Notifier**:
+桌面端用户告知的统一入口。负责按用户设置派发 Notice、跟踪新建任务的 Task Popup 并在结束时原地替换为结果提示，以及在主窗口不在屏幕上时以 Popup 承载 Request。
 
 **Category**:
 下载分类和目标目录规则。将文件扩展名匹配到分类并解析下载目录。

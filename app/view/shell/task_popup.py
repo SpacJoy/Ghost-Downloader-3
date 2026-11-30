@@ -11,7 +11,7 @@ from PySide6.QtWidgets import (
     QFileIconProvider, QGridLayout, QHBoxLayout, QLabel, QSizePolicy, QStackedWidget, QVBoxLayout, QWidget,
 )
 from qfluentwidgets import (
-    BodyLabel, CaptionLabel, ComboBox, FluentIcon, LineEdit, StrongBodyLabel, ToolButton,
+    BodyLabel, CaptionLabel, ComboBox, FluentIcon, LineEdit, ProgressBar, StrongBodyLabel, ToolButton,
     TransparentToolButton, isDarkTheme,
 )
 from qfluentwidgets.common.font import setFont
@@ -516,6 +516,9 @@ class SpeedChart(QWidget):
             painter.drawLine(start, end)
 
 
+if TYPE_CHECKING:
+    from app.models.task import Task
+    from app.services.task_service import TaskService
 
 
 class TaskPopup(Popup):
