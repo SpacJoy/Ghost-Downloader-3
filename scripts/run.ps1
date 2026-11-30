@@ -281,7 +281,7 @@ while ($true) {
     Write-Host "  3. 启动并跟随日志（测试最顺手）"
     Write-Host "  4. 只看正在运行的实例"
     Write-Host "  5. 只杀旧实例"
-    Write-Host "  6. 打包（Nuitka 构建，可选出安装包）"
+    Write-Host "  6. 打包（Nuitka 构建，默认出安装包）"
     Write-Host "  0. 退出"
     Write-Host ""
     $choice = Read-Host "选一个"
@@ -297,8 +297,8 @@ while ($true) {
             # 那就是参数 $Arch（带 ValidateSet）本人，回车给空串会当场抛 MetadataError
             $archInput = Read-Host ("目标架构，回车用本机 " + (Get-MachineArch) + "（x86_64/arm64）")
             $versionInput = Read-Host ("版本号，回车用 constants.py 里的 " + (Read-BuildVersion))
-            $installerInput = Read-Host "要安装包吗？出的话输入 y"
-            Run-Package -TargetArch $archInput -TargetVersion $versionInput -WithInstaller:($installerInput -match "^y")
+            $installerInput = Read-Host "要安装包吗？回车出，只要 dist 目录就输入 n"
+            Run-Package -TargetArch $archInput -TargetVersion $versionInput -WithInstaller:($installerInput -notmatch "^n")
         }
         "0" { return }
         default { Write-Host "没有这一项，重新选。" -ForegroundColor DarkYellow }
