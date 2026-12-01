@@ -48,7 +48,6 @@ class StandaloneWrapper(FramelessDialog):
         self.titleBar.iconLabel.hide()
         self.titleBar.setDoubleClickEnabled(False)
         self.titleBar.setFixedHeight(30)
-        self.setWindowTitle(self._dialog.tr("添加任务"))
         FluentStyleSheet.DIALOG.apply(self)
 
     def _initLayout(self) -> None:
@@ -119,6 +118,7 @@ class TaskDraftDialog(MessageBoxBase):
 
     def _initWidget(self) -> None:
         self.hide()
+        self._standaloneWrapper.setWindowTitle(self.titleLabel.text())
         self.widget.setFixedWidth(700)
         self.progressBar.hide()
         self._fileTypes = self._featureService.fileTypes()

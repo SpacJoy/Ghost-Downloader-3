@@ -20,6 +20,7 @@ from app.models.task import Task, TaskError, TaskStep, TaskStatus, SpecialFileSi
 from app.platform.file_writer import FileWriter
 
 STREAM_READ_TIMEOUT = 30
+MAX_BAD_RANGE_RESPONSES = 3
 PERMANENT_STATUS = frozenset({400, 401, 403, 404, 405, 410, 451})
 FATAL_IO_ERRNO = frozenset({errno.ENOSPC, errno.EDQUOT, errno.EROFS, errno.EIO})
 
@@ -267,11 +268,11 @@ class HttpTaskStep(TaskStep):
     async def _supervise(self, writer: FileWriter) -> None:
         recordFile = None
         if self.canUseRangeRequests:
-            recordFile = open(self.recordPath, "wb")
+            recordFile = open(self.recordPath, "r+b" if self.recordPath.exists() else "wb")
         try:
             self.receivedBytes = sum(sw.receivedBytes for sw in self.subworkers)
             while True:
-                if recordFile is not None:
+                if recordFile is not None and self.canUseRangeRequests:
                     data = tuple(
                         val for sw in self.subworkers
                         for val in (sw.start, sw.position, sw.end)
@@ -302,7 +303,8 @@ class HttpTaskStep(TaskStep):
                 recordFile.close()
 
     async def _runSubworker(self, subworker: HttpSubworker, writer: FileWriter) -> None:
-        if subworker.end == SpecialFileSize.UNKNOWN:
+        if self.canUseRangeRequests and self.fileSize == SpecialFileSize.UNKNOWN:
+            badRangeCount = 0
             while True:
                 client = buildClient(emulation=self._emulation, userAgent=self.userAgent or None, readTimeout=STREAM_READ_TIMEOUT)
                 try:
@@ -314,9 +316,15 @@ class HttpTaskStep(TaskStep):
                         if status in PERMANENT_STATUS or response.headers.contains_key("cf-mitigated"):
                             raise PermanentDownloadError(status)
                         if status == 200:
-                            raise RangeNotSupportedError()
+                            if not subworker.receivedBytes:
+                                raise RangeNotSupportedError()
+                            badRangeCount += 1
+                            if badRangeCount >= MAX_BAD_RANGE_RESPONSES:
+                                raise TaskError("服务器返回了异常的范围响应")
+                            raise Exception("范围请求返回异常响应，状态码：200")
                         if status != 206:
                             raise Exception(f"服务器拒绝了范围请求，状态码：{status}")
+                        badRangeCount = 0
                         async for chunk in response.stream():
                             # 服务器发送 HTTP trailer 时，wreq 在流末尾以 HeaderMap 交出
                             if isinstance(chunk, HeaderMap) or not chunk:
@@ -330,7 +338,7 @@ class HttpTaskStep(TaskStep):
                     return
                 except CancelledError:
                     raise
-                except (PermanentDownloadError, RangeNotSupportedError):
+                except (PermanentDownloadError, RangeNotSupportedError, TaskError):
                     raise
                 except Exception as e:
                     if isinstance(e, OSError) and e.errno in FATAL_IO_ERRNO:
@@ -340,7 +348,7 @@ class HttpTaskStep(TaskStep):
                 finally:
                     client.close()
 
-        elif subworker.end == SpecialFileSize.NOT_SUPPORTED:
+        elif not self.canUseRangeRequests:
             while True:
                 client = buildClient(emulation=self._emulation, userAgent=self.userAgent or None, readTimeout=STREAM_READ_TIMEOUT)
                 try:
@@ -385,6 +393,7 @@ class HttpTaskStep(TaskStep):
                     client.close()
 
         else:
+            badRangeCount = 0
             while True:
                 # 已被左侧分片并入
                 if subworker not in self.subworkers:
@@ -406,6 +415,9 @@ class HttpTaskStep(TaskStep):
                         headers["range"] = f"bytes={httpPos}-{httpEnd}"
                     response = await client.get(self._effectiveUrl, headers=headers)
                     try:
+                        # 请求在途时可能已被左侧并入，先于状态码检查直接丢弃响应
+                        if subworker not in self.subworkers:
+                            return
                         status = response.status.as_int()
                         if status in PERMANENT_STATUS or response.headers.contains_key("cf-mitigated"):
                             raise PermanentDownloadError(status)
@@ -426,13 +438,24 @@ class HttpTaskStep(TaskStep):
                                 self.fileSize = self.task.fileSize = SpecialFileSize.UNKNOWN
                                 subworker.end = sys.maxsize
                         else:
-                            if status == 200:
-                                raise RangeNotSupportedError()
-                            if status != 206:
-                                raise Exception(f"服务器拒绝了范围请求，状态码：{status}")
                             total = self.fileSize if isinstance(self.task, HttpTask) else None
-                            if not matchRange(bytes(response.headers.get("content-range") or b""), httpPos, httpEnd, total):
+                            if status == 206 and matchRange(bytes(response.headers.get("content-range") or b""), httpPos, httpEnd, total):
+                                self._isRangeConfirmed = True
+                                badRangeCount = 0
+                            elif status in {200, 206}:
+                                if not subworker.receivedBytes and self.subworkers[0] is not subworker:
+                                    raise Exception(f"范围请求返回异常响应，状态码：{status}")
+                                # 已证实 206、局部区间下载，或已有进度时仅收到 200 -> 绝不清盘，重试满上限后保进度报错
+                                if self._isRangeConfirmed or self.httpByteOffset > 0 or (
+                                    status == 200 and any(sw.receivedBytes > 0 for sw in self.subworkers)
+                                ):
+                                    badRangeCount += 1
+                                    if badRangeCount >= MAX_BAD_RANGE_RESPONSES:
+                                        raise TaskError("服务器返回了异常的范围响应")
+                                    raise Exception(f"范围请求返回异常响应，状态码：{status}")
                                 raise RangeNotSupportedError()
+                            else:
+                                raise Exception(f"服务器拒绝了范围请求，状态码：{status}")
                         self._effectiveUrl = str(response.url)
                         if len(self.subworkers) == 1 and self.canUseRangeRequests:
                             for newSw in self._splitSlowest(self.subworkerCount):
@@ -446,6 +469,8 @@ class HttpTaskStep(TaskStep):
                                 subworker.end = right.end
                                 self.subworkers.remove(right)
                             remaining = subworker.end - subworker.position + 1
+                            if remaining <= 0:
+                                break
                             view = memoryview(chunk)[:remaining] if len(chunk) > remaining else chunk
                             await writer.write(subworker.position, view)
                             if subworker not in self.subworkers:
@@ -466,7 +491,7 @@ class HttpTaskStep(TaskStep):
 
                 except CancelledError:
                     raise
-                except (PermanentDownloadError, RangeNotSupportedError):
+                except (PermanentDownloadError, RangeNotSupportedError, TaskError):
                     raise
                 except Exception as e:
                     if isinstance(e, OSError) and e.errno in FATAL_IO_ERRNO:
@@ -525,6 +550,7 @@ class HttpTaskStep(TaskStep):
                         logger.opt(exception=e).error("{} 预分配文件大小失败", self.outputPath)
 
                 while True:
+                    self._isRangeConfirmed = False
                     supervisor = asyncio.create_task(self._supervise(writer))
                     try:
                         try:
@@ -546,6 +572,13 @@ class HttpTaskStep(TaskStep):
                         self.setStatus(TaskStatus.PAUSED)
                         raise
                     except ExceptionGroup as eg:
+                        for exc in eg.exceptions:
+                            if isinstance(exc, PermanentDownloadError):
+                                raise TaskError("服务器返回了错误（{status}）", status=exc.status) from eg
+                            if isinstance(exc, OSError) and exc.errno in FATAL_IO_ERRNO:
+                                raise TaskError("磁盘空间不足") from eg
+                            if isinstance(exc, TaskError):
+                                raise exc from eg
                         if any(isinstance(e, RangeNotSupportedError) for e in eg.exceptions):
                             if isResuming:
                                 # https://github.com/XiaoYouChR/Ghost-Downloader-3/issues/377
@@ -560,12 +593,6 @@ class HttpTaskStep(TaskStep):
                             self._speedHistory.clear()
                             self._accelCheckTime = 0
                             continue
-
-                        for exc in eg.exceptions:
-                            if isinstance(exc, PermanentDownloadError):
-                                raise TaskError("服务器返回了错误（{status}）", status=exc.status) from eg
-                            if isinstance(exc, OSError) and exc.errno in FATAL_IO_ERRNO:
-                                raise TaskError("磁盘空间不足") from eg
                         raise eg.exceptions[0] from eg
 
             shouldDeleteRecord = True

@@ -151,7 +151,7 @@ class FtpStep(TaskStep):
             self.subworkerCount = options["subworkerCount"]
 
     def setStatus(self, status: TaskStatus) -> None:
-        if status == TaskStatus.COMPLETED:
+        if status == TaskStatus.COMPLETED and self.fileSize > 0:
             self.receivedBytes = self.fileSize
         super().setStatus(status)
 
@@ -215,7 +215,7 @@ class FtpStep(TaskStep):
             logger.opt(exception=e).error("删除进度文件失败 {}", self.recordPath)
 
     def _reassignSubworker(self) -> None:
-        if self._stopping or self.task.status != TaskStatus.RUNNING or self.fileSize <= 0:
+        if self.task.status != TaskStatus.RUNNING or self.fileSize <= 0:
             return
 
         slowest = max(self._subworkers, key=lambda sw: sw.end - sw.position + 1)
@@ -280,7 +280,7 @@ class FtpStep(TaskStep):
     async def _supervise(self, writer: FileWriter) -> None:
         recordFile = None
         if self.canUseRangeRequests:
-            recordFile = open(self.recordPath, "wb")
+            recordFile = open(self.recordPath, "r+b" if self.recordPath.exists() else "wb")
         try:
             self.receivedBytes = sum(sw.receivedBytes for sw in self._subworkers)
             while True:
@@ -308,6 +308,9 @@ class FtpStep(TaskStep):
         except CancelledError:
             pass
         finally:
+            self.receivedBytes = sum(sw.receivedBytes for sw in self._subworkers)
+            if self.fileSize > 0:
+                self.progress = (self.receivedBytes / self.fileSize) * 100
             if recordFile is not None:
                 recordFile.close()
 
@@ -321,7 +324,7 @@ class FtpStep(TaskStep):
     async def _runSubworker(self, subworker: FtpSubworker, writer: FileWriter) -> None:
         ftpTask = self.task
 
-        if subworker.end == SpecialFileSize.UNKNOWN:
+        if self.canUseRangeRequests and self.fileSize <= 0:
             while True:
                 client = None
                 stream = None
@@ -349,7 +352,7 @@ class FtpStep(TaskStep):
                 finally:
                     self._closeTransfer(client, stream)
 
-        elif subworker.end == SpecialFileSize.NOT_SUPPORTED:
+        elif not self.canUseRangeRequests:
             while True:
                 client = None
                 stream = None
@@ -372,7 +375,10 @@ class FtpStep(TaskStep):
                         raise
                     if self.task.status != TaskStatus.RUNNING:
                         raise CancelledError
-                    logger.opt(exception=e).error("{} 不支持断点续传，已从头开始重试", self.outputPath)
+                    if subworker.receivedBytes > 0:
+                        await writer.truncate(subworker.receivedBytes)
+                        raise TaskError("连接已中断，已下载的内容已保留（{detail}）", detail=str(e) or type(e).__name__) from e
+                    logger.opt(exception=e).error("{} 不支持断点续传，将在 5 秒后重试", self.outputPath)
                     await asyncio.sleep(FTP_RETRY_DELAY)
                 finally:
                     self._closeTransfer(client, stream)
@@ -462,6 +468,8 @@ class FtpStep(TaskStep):
                     for exc in eg.exceptions:
                         if isinstance(exc, OSError) and exc.errno in FATAL_IO_ERRNO:
                             raise TaskError("磁盘空间不足") from eg
+                        if isinstance(exc, TaskError):
+                            raise exc from eg
                     raise eg.exceptions[0] from eg
                 finally:
                     if not supervisor.done():

@@ -179,7 +179,7 @@ ghd wait tsk_0123
           <br />
           <sub><b>XiaoYouChR</b></sub></a>
         <br />
-        <sub><b>324123 words</b></sub>
+        <sub><b>324923 words</b></sub>
       </td>
       <td align="center" valign="top">
         <a href="https://crowdin.com/profile/hzzmonet"><img alt="logo" style="width: 64px" src="https://crowdin-static.cf-downloads.crowdin.com/avatar/17541058/medium/6d2519b5176d5dc224526a18f945002e.jpeg" />
@@ -206,14 +206,14 @@ ghd wait tsk_0123
           <br />
           <sub><b>(Havokdan)</b></sub></a>
         <br />
-        <sub><b>4768 words</b></sub>
+        <sub><b>4834 words</b></sub>
       </td>
       <td align="center" valign="top">
         <a href="https://crowdin.com/profile/i0ntempest"><img alt="logo" style="width: 64px" src="https://crowdin-static.cf-downloads.crowdin.com/avatar/17636930/medium/f6bf4e67c7b87221f2e7e04345f8c6b2.jpeg" />
           <br />
           <sub><b>i0ntempest</b></sub></a>
         <br />
-        <sub><b>2155 words</b></sub>
+        <sub><b>2181 words</b></sub>
       </td>
       <td align="center" valign="top">
         <a href="https://crowdin.com/profile/ReM2812"><img alt="logo" style="width: 64px" src="https://crowdin-static.cf-downloads.crowdin.com/avatar/17626502/medium/8d12a395a224c0f9d5546a8e5621186c.jpg" />
@@ -258,7 +258,7 @@ ghd wait tsk_0123
           <br />
           <sub><b>(hoanghuy309)</b></sub></a>
         <br />
-        <sub><b>125 words</b></sub>
+        <sub><b>191 words</b></sub>
       </td>
       <td align="center" valign="top">
         <a href="https://crowdin.com/profile/Dima88888"><img alt="logo" style="width: 64px" src="https://crowdin-static.cf-downloads.crowdin.com/avatar/16304162/medium/706302f8224fffaf9d81f8cc4168ed24_default.png" />
@@ -297,8 +297,6 @@ Copyright © 2023-2026 XiaoYouChR.
 * [Kelpie](https://github.com/XiaoYouChR/Kelpie) Ghost Downloader 的 eD2k 下载引擎
 * [libtorrent](https://github.com/arvidn/libtorrent) An efficient feature complete C++ bittorrent implementation
 * [loguru](https://github.com/Delgan/loguru) A library which aims to bring enjoyable logging in Python
-* [m3u8](https://github.com/globocom/m3u8) Python m3u8 parser
-* [mpegdash](https://github.com/sangoma/mpegdash) MPEG-DASH MPD parser
 * [N_m3u8DL-RE](https://github.com/nilaoda/N_m3u8DL-RE) Cross-platform DASH/HLS/MSS download tool powering Ghost Downloader's M3U8 support
 * [Nuitka](https://github.com/Nuitka/Nuitka) The Python compiler
 * [PyQt-Fluent-Widgets](https://github.com/zhiyiYo/PyQt-Fluent-Widgets) 强大、可扩展、美观优雅的 Fluent Design 风格组件库

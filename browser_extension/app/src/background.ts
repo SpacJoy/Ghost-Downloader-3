@@ -25,7 +25,7 @@ import {
     openActionPopup,
     queryTabs,
 } from "./background/chrome-helpers";
-import {onResponseStartedExtraInfoSpec, onSendHeadersExtraInfoSpec, supportsDownloadDeterminingFilename,} from "./shared/browser";
+import {onResponseStartedExtraInfoSpec, onSendHeadersExtraInfoSpec} from "./shared/browser";
 import {domainFromUrl} from "./shared/utils";
 import {loadBaseIcons, updateIconForTasks} from "./background/icon-progress";
 import {enqueue, flush, pendingCount} from "./background/task-queue";
@@ -39,31 +39,61 @@ function parseExtensions(raw: string): Set<string> {
   return result;
 }
 
-async function flushQueue(): Promise<void> {
-  const results = await flush((payload) => desktopBridge.sendRequest<CommandResult>(payload));
-  await openActionPopup(...results);
+async function syncPendingBadge(count?: number): Promise<void> {
+  const total = count ?? await pendingCount();
+  void chrome.action.setBadgeText({ text: total > 0 ? String(total) : "" });
 }
 
-async function sendTaskOrEnqueue<T extends CommandResult>(payload: Record<string, unknown>, timeoutMs?: number): Promise<T> {
+async function flushQueue(): Promise<void> {
+  const results = await flush((payload) => desktopBridge.sendRequest<CommandResult>(payload));
+  await syncPendingBadge();
+  await openPopupForResults(...results);
+}
+
+async function sendTaskOrEnqueue<T extends CommandResult>(payload: Record<string, unknown>, shouldConnect = true): Promise<T> {
+  if (shouldConnect && !desktopBridge.isReady()) {
+    await desktopBridge.connect();
+  }
   if (desktopBridge.isReady()) {
     try {
-      return await desktopBridge.sendRequest<T>(payload, timeoutMs);
+      return await desktopBridge.sendRequest<T>(payload);
     } catch (error) {
       if (desktopBridge.isReady()) {
         throw error;
       }
     }
   }
-  await enqueue(payload);
-  autoLaunchPending = true;
-  void desktopBridge.connect();
+  const count = await enqueue(payload);
+  void syncPendingBadge(count);
+  desktopBridge.scheduleReconnect();
   return { ok: true, message: chrome.i18n.getMessage("taskQueued") } as T;
 }
 
 const openWhenDoneIds = new Set<string>();
+const pendingDraftedTaskIds = new Set<string>();
+
+async function openPopupForResults(...results: CommandResult[]): Promise<void> {
+  // Drafted tasks bring up the desktop confirmation window; wait for them to appear in task_snapshot.
+  let hasDrafted = false;
+  for (const result of results) {
+    if (result.ok && result.isDrafted) {
+      hasDrafted = true;
+      if (result.taskId) {
+        pendingDraftedTaskIds.add(result.taskId);
+      }
+    }
+  }
+  if (!hasDrafted && results.some((result) => result.ok)) {
+    await openActionPopup();
+  }
+}
 
 function onTaskSnapshotChanged(tasks: TaskSummary[]): void {
   updateIconForTasks(tasks);
+  if (pendingDraftedTaskIds.size > 0
+      && tasks.filter((task) => pendingDraftedTaskIds.delete(task.taskId)).length > 0) {
+    void openActionPopup();
+  }
   for (const task of tasks) {
     if (task.status === "completed" && openWhenDoneIds.has(task.taskId)) {
       openWhenDoneIds.delete(task.taskId);
@@ -79,9 +109,11 @@ function onTaskSnapshotChanged(tasks: TaskSummary[]): void {
 const desktopBridge = createDesktopBridge({
   onTaskSnapshotChanged,
   onConnected: () => void flushQueue(),
+  hasPendingTasks: async () => (await pendingCount()) > 0,
 });
 const resourceBridge = createResourceBridge({
   sendDesktopRequest: (payload) => sendTaskOrEnqueue(payload),
+  onTaskSent: openPopupForResults,
 });
 const featureBridge = createFeatureBridge();
 const mediaBridge = createMediaBridge();
@@ -227,40 +259,42 @@ async function setupBackground() {
     void injectMediaButton(activeTabId);
   }
 
-  void desktopBridge.connect();
-  desktopBridge.setupReconnectAlarm();
+  void syncPendingBadge();
+  void desktopBridge.connect(false, false);
 }
 
-chrome.runtime.onInstalled.addListener(() => {
-  chrome.contextMenus.create({
-    id: "gd-download",
-    title: chrome.i18n.getMessage("downloadWithGhostDownloader"),
-    contexts: ["link", "image", "video", "audio"],
-  });
-  chrome.contextMenus.create({
-    id: "gd-save-as",
-    title: chrome.i18n.getMessage("saveAsWithGhostDownloader"),
-    contexts: ["link", "image", "video", "audio"],
-  });
-});
-
-chrome.contextMenus.onClicked.addListener((info) => {
-  void (async () => {
-    await ready;
-    const url = info.linkUrl || info.srcUrl;
-    if (!url) { return; }
-    const draft = info.menuItemId === "gd-save-as";
-    const headers = resourceBridge.headersForUrl(url, info.pageUrl ?? "");
-    const result = await sendTaskOrEnqueue({
-      type: "create_task",
-      source: "download",
-      draft,
-      title: "",
-      payload: { url, headers, filename: "", size: 0, supportsRange: false },
+if (chrome.contextMenus) {
+  chrome.runtime.onInstalled.addListener(() => {
+    chrome.contextMenus.create({
+      id: "gd-download",
+      title: chrome.i18n.getMessage("downloadWithGhostDownloader"),
+      contexts: ["link", "image", "video", "audio"],
     });
-    void openActionPopup(result);
-  })();
-});
+    chrome.contextMenus.create({
+      id: "gd-save-as",
+      title: chrome.i18n.getMessage("saveAsWithGhostDownloader"),
+      contexts: ["link", "image", "video", "audio"],
+    });
+  });
+
+  chrome.contextMenus.onClicked.addListener((info) => {
+    void (async () => {
+      await ready;
+      const url = info.linkUrl || info.srcUrl;
+      if (!url) { return; }
+      const draft = info.menuItemId === "gd-save-as";
+      const headers = resourceBridge.headersForUrl(url, info.pageUrl ?? "");
+      const result = await sendTaskOrEnqueue({
+        type: "create_task",
+        source: "download",
+        draft,
+        title: "",
+        payload: { url, headers, filename: "", size: 0, supportsRange: false },
+      });
+      void openPopupForResults(result);
+    })();
+  });
+}
 
 chrome.alarms.onAlarm.addListener((alarm) => {
   void ready.then(() => desktopBridge.onReconnectAlarm(alarm));
@@ -302,7 +336,7 @@ chrome.tabs.onActivated.addListener((activeInfo) => {
   void injectMediaButton(activeInfo.tabId);
 });
 
-chrome.windows.onFocusChanged.addListener((windowId) => {
+chrome.windows?.onFocusChanged?.addListener((windowId) => {
   if (windowId === chrome.windows.WINDOW_ID_NONE) {
     return;
   }
@@ -346,6 +380,14 @@ chrome.webRequest.onSendHeaders.addListener(
   onSendHeadersExtraInfoSpec(),
 );
 
+chrome.webRequest.onBeforeRedirect.addListener(
+  (details) => {
+    if (details.method === "OPTIONS") { return; }
+    resourceBridge.onRedirected(details);
+  },
+  { urls: ["<all_urls>"] },
+);
+
 chrome.webRequest.onResponseStarted.addListener(
   (details) => {
     if (details.method === "OPTIONS") { return; }
@@ -358,7 +400,6 @@ chrome.webRequest.onResponseStarted.addListener(
 let isBypassKeyHeld = false;
 let hasBypassBeenPressed = false;
 const BYPASS_TS_KEY = "bypassTs";
-let autoLaunchPending = false;
 
 const FFMPEG_ONLINE_URL = "https://ffmpeg.bmmmd.com/";
 const ffmpegCache: { tab: number; data: Record<string, unknown>[] } = { tab: 0, data: [] };
@@ -429,12 +470,12 @@ function sendReply(sendResponse: (response?: unknown) => void, response: Promise
   return true;
 }
 
-if (supportsDownloadDeterminingFilename()) {
+if (chrome.downloads?.onDeterminingFilename?.addListener) {
   chrome.downloads.onDeterminingFilename.addListener((downloadItem, suggest) => {
     void takeBrowserDownload(downloadItem, suggest);
     return true;
   });
-} else if (chrome.downloads.onCreated?.addListener) {
+} else if (chrome.downloads?.onCreated?.addListener) {
   chrome.downloads.onCreated.addListener((downloadItem) => {
     void takeBrowserDownload(downloadItem);
   });
@@ -510,6 +551,9 @@ async function runPopupCommand(command: PopupCommand): Promise<PopupState | Comm
         return { ok: false, message: error instanceof Error ? error.message : chrome.i18n.getMessage("errorMediaActionFailed") };
       }
     case "popup_send_images": {
+      if (!desktopBridge.isReady()) {
+        await desktopBridge.connect();
+      }
       let count = 0;
       for (const image of command.images) {
         const filename = toImageFilename(image.src);
@@ -519,12 +563,12 @@ async function runPopupCommand(command: PopupCommand): Promise<PopupState | Comm
           title: filename || image.alt.trim(),
           payload: {
             url: image.src,
-            headers: { referer: command.pageUrl },
+            headers: resourceBridge.headersForUrl(image.src, command.pageUrl),
             filename,
             size: 0,
             supportsRange: false,
           },
-        });
+        }, false);
         count += 1;
       }
       return { ok: true, message: chrome.i18n.getMessage("imagesProcessed", [String(count)]) };
@@ -635,13 +679,6 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     if (message.pressed) {
       void chrome.storage.session.set({ [BYPASS_TS_KEY]: Date.now() });
     }
-    return;
-  }
-
-  if (message.type === "popup_mounted") {
-    const shouldLaunch = autoLaunchPending;
-    autoLaunchPending = false;
-    sendResponse({ autoLaunch: shouldLaunch });
     return;
   }
 

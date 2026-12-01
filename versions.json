@@ -109,21 +109,21 @@
       "gdMinVersion": "4.5.0"
     },
     "ftp_pack": {
-      "version": "1.2.2",
+      "version": "1.2.4",
       "file": "ftp_pack.zip",
-      "sha256": "1d655a5c98517c934e042759e5872eb44465b454ed8cc8f965b95a90e32bcaac",
+      "sha256": "e4495551647c39a72efe89e0dc54b542d6dbe66c1a80706aed50ad047ecaad98",
       "gdMinVersion": "4.6.2"
     },
     "github_pack": {
-      "version": "1.2.1",
+      "version": "1.2.3",
       "file": "github_pack.zip",
-      "sha256": "95c266525a5c38904d75f43c77fcb96c589312f4fa31647a0a074760aa53b66e",
+      "sha256": "557f1d72947296e887de864f9dfea08bd6c6a09a326f5e59519928653ba9863d",
       "gdMinVersion": "4.5.0"
     },
     "http_pack": {
-      "version": "1.2.3",
+      "version": "1.2.5",
       "file": "http_pack.zip",
-      "sha256": "59c387f27051543c466a2fa5e216a7ab6f8002d51f8dd5a32927592f15e647ad",
+      "sha256": "e56d6737d9e2f096d1e5c690db6579bd5440cc092fe12e865a2fe19ede5dc581",
       "gdMinVersion": "4.6.2"
     },
     "huggingface_pack": {
@@ -133,15 +133,15 @@
       "gdMinVersion": "4.5.0"
     },
     "m3u8_pack": {
-      "version": "1.3.3",
+      "version": "1.4.0",
       "file": "m3u8_pack.zip",
-      "sha256": "c1028457217598a6e9f614374983b6764fdf105d7fd73694bbcd0f03ccefe14e",
+      "sha256": "5a4d1d9161008b351b64c85bb246aeb458ae80f6b0f883ed00cfcaf2953416b8",
       "gdMinVersion": "4.5.0"
     },
     "yt_dlp_pack": {
-      "version": "1.4.2",
+      "version": "1.5.0",
       "file": "yt_dlp_pack.zip",
-      "sha256": "0b702cafa0c3cae1d69c7de7169af1c3abed6688eefb2b3ae5c3ad3e92cc7423",
+      "sha256": "f6a5d77a53ba5e07da1b5ebc3bf18ec58aee43b5023ce767865f7d6e334af1bc",
       "gdMinVersion": "4.5.0"
     },
     "arxiv_pack": {

@@ -9,9 +9,9 @@ from PySide6.QtGui import QGuiApplication
 
 from app.config.cfg import NoticeStyle, TaskPopupPlace, cfg
 from app.platform.desktop_notification import (
-    DoNotDisturb, Popup, PopupNotifier, PopupStack, SystemNotifier,
+    NoticeSound, Popup, PopupNotifier, PopupStack, SystemNotifier,
     buildDiskSpaceInsufficient, buildTaskCompleted, buildTaskFailed,
-    createDoNotDisturb, playNotificationSound, toFileIcon,
+    createDoNotDisturb, toFileIcon,
 )
 
 if TYPE_CHECKING:
@@ -47,16 +47,16 @@ class Notifier:
         self._taskWindows: dict[str, Popup] = {}
 
         systemNotifier = SystemNotifier(submit)
+        self._doNotDisturb = createDoNotDisturb()
+        self._sound = NoticeSound()
         self._sendTo: dict[NoticeStyle, Callable[[Notification], None]] = {
             NoticeStyle.SYSTEM: systemNotifier.send,
-            NoticeStyle.OFF: lambda _: None,
+            NoticeStyle.OFF: self._playSound,
         }
-        self._doNotDisturb: DoNotDisturb | None = None
         self._popupStack: PopupStack | None = None
         self._popupNotifier: PopupNotifier | None = None
         if NoticeStyle.POPUP in cfg.noticeStyle.options:
-            self._doNotDisturb = createDoNotDisturb()
-            self._popupStack = PopupStack(self._doNotDisturb)
+            self._popupStack = PopupStack(self._doNotDisturb, self._sound.play)
             self._popupNotifier = PopupNotifier(self._popupStack)
             self._sendTo[NoticeStyle.POPUP] = self._popupNotifier.send
 
@@ -111,10 +111,14 @@ class Notifier:
         self._taskService.diskSpaceInsufficient.disconnect(self._onDiskSpaceInsufficient)
         for popupId in list(self._taskWindows):
             self._removeTaskWindow(popupId)
-        if self._doNotDisturb is not None:
-            self._doNotDisturb.close()
+        self._doNotDisturb.close()
+        self._sound.close()
         if self._popupStack is not None:
             self._popupStack.clear()
+
+    def _playSound(self, notification: Notification) -> None:
+        if notification.sound and not self._doNotDisturb.isOn():
+            self._sound.play()
 
     def _applySoundPolicy(self, notification: Notification) -> Notification:
         if not cfg.isNoticeSoundEnabled.value:
@@ -171,7 +175,7 @@ class Notifier:
         window.hasSound = hasSound
         self._bindTaskWindow(window, popupId, self._toTaskWindowPos(window))
         if hasSound:
-            playNotificationSound()
+            self._sound.play()
 
     def _onTaskAdded(self, task: Task) -> None:
         self._candidates.add(task.taskId)
@@ -205,7 +209,7 @@ class Notifier:
         window.hasSound = hasSound
         self._bindTaskWindow(window, popupId, position)
         if hasSound:
-            playNotificationSound()
+            self._sound.play()
 
     def _onTaskFailed(self, task: Task) -> None:
         if self._isClosed:

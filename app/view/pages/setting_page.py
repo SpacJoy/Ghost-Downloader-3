@@ -7,7 +7,7 @@ from PySide6.QtCore import Qt, QTimer, QUrl
 from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import QApplication, QHBoxLayout, QStackedLayout, QVBoxLayout, QWidget
 from qfluentwidgets import (
-    BodyLabel, ComboBoxSettingCard, FluentIcon, HyperlinkCard, HyperlinkButton, InfoBar,
+    ComboBoxSettingCard, FluentIcon, HyperlinkCard, HyperlinkButton, InfoBar,
     InfoBarPosition, MessageBox, PrimaryPushSettingCard, ProgressRing, PushButton, PushSettingCard,
     RangeSettingCard, SettingCard, SwitchSettingCard, ToolButton, ToolTipFilter,
 )
@@ -40,7 +40,6 @@ class LoadingPage(QWidget):
         self,
         content: QWidget,
         steps: Sequence[Callable[[], None]],
-        text: str,
         parent=None,
     ):
         super().__init__(parent)
@@ -54,7 +53,7 @@ class LoadingPage(QWidget):
         self._stack = QStackedLayout(self)
 
         self._initWidget()
-        self._initLayout(text)
+        self._initLayout()
         self._bind()
 
     def _initWidget(self) -> None:
@@ -64,12 +63,10 @@ class LoadingPage(QWidget):
         self._ring.setRange(0, max(1, len(self._steps)))
         self._ring.setValue(0)
 
-    def _initLayout(self, text: str) -> None:
+    def _initLayout(self) -> None:
         layout = QVBoxLayout(self._loadingView)
         layout.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        layout.setSpacing(12)
         layout.addWidget(self._ring, 0, Qt.AlignmentFlag.AlignHCenter)
-        layout.addWidget(BodyLabel(text, self._loadingView), 0, Qt.AlignmentFlag.AlignHCenter)
 
         self._stack.setContentsMargins(0, 0, 0, 0)
         self._stack.addWidget(self._loadingView)
@@ -298,9 +295,11 @@ class SettingPage(QWidget):
             )
             browserCards.append(self.urlSchemeCard)
         browserCards.extend([
-            SwitchSettingCard(FluentIcon.CHAT, self.tr("接管下载时进入草稿模式"),
-                              self.tr("自动接管浏览器下载时先进入草稿，方便您调整下载路径和文件名"),
-                              cfg.shouldDraftTakenDownload),
+            ComboBoxSettingCard(
+                cfg.shouldDraftTakenDownload, FluentIcon.CHAT, self.tr("收到外部任务时"),
+                self.tr("浏览器扩展或 Aria2 RPC 发来任务时，按默认设置直接开始，或先弹窗修改保存位置、文件名等选项"),
+                texts=[self.tr("直接开始下载"), self.tr("弹窗确认后再下载")],
+            ),
             self.chromiumInstallCard,
             self.storeInstallCard,
             self.browserPairTokenCard,
@@ -440,8 +439,8 @@ class SettingPage(QWidget):
                 texts=[{NoticeStyle.POPUP: self.tr("弹窗"), NoticeStyle.SYSTEM: self.tr("系统通知"),
                         NoticeStyle.OFF: self.tr("关闭")}[style] for style in cfg.noticeStyle.options],
             ),
-            SwitchSettingCard(FluentIcon.VOLUME, self.tr("通知提示音"),
-                              self.tr("下载完成时播放提示音"), cfg.isNoticeSoundEnabled),
+            SwitchSettingCard(FluentIcon.VOLUME, self.tr("下载完成提示音"),
+                              self.tr("下载完成时播放提示音，关闭通知方式时同样生效"), cfg.isNoticeSoundEnabled),
             *([self.taskPopupCard] if NoticeStyle.POPUP in cfg.noticeStyle.options else []),
             ClipboardSettingCard(self._featureService.packs),
         ]
@@ -756,4 +755,4 @@ def createSettingPage(
         featureService, browserService, browserListener, aria2RpcListener,
         coroutineRunner, categoryService, taskService, updateService,
     )
-    return LoadingPage(page, page.buildSteps(), page.tr("正在加载设置..."), parent=parent)
+    return LoadingPage(page, page.buildSteps(), parent=parent)
