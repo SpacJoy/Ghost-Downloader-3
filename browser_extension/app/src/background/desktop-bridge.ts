@@ -35,18 +35,28 @@ type ProbeResult =
 
 const PAIRING_TIMEOUT_MS = 60000;
 const DEFAULT_REQUEST_TIMEOUT_MS = 12000;
-const HAPPY_EYEBALLS_DELAY_MS = 150;
-const MISSING_PAIRING_MESSAGE = chrome.i18n.getMessage("pendingPairing");
+const PAGE_MEDIA_REQUEST_TIMEOUT_MS = 120000;
+const HAPPY_EYEBALLS_DELAY_MS = 80;
+const LOCAL_CONNECT_TIMEOUT_MS = 600;
+const REMOTE_CONNECT_TIMEOUT_MS = 3000;
+const HANDSHAKE_TIMEOUT_MS = 3000;
+const RECONNECT_DELAY_MS = 1500;
+
+function isLoopbackUrl(url: string): boolean {
+  try {
+    const { hostname } = new URL(url);
+    return hostname === "127.0.0.1" || hostname === "localhost" || hostname === "[::1]";
+  } catch {
+    return false;
+  }
+}
 
 function toFallbackUrls(primaryUrl: string, shouldAutoSelect: boolean): string[] {
-  if (!shouldAutoSelect) {
+  if (!shouldAutoSelect || !isLoopbackUrl(primaryUrl)) {
     return [];
   }
   try {
     const parsed = new URL(primaryUrl);
-    if (parsed.hostname !== "127.0.0.1" && parsed.hostname !== "localhost") {
-      return [];
-    }
     const primaryPort = Number(parsed.port);
     const suffix = `${parsed.pathname === "/" && !primaryUrl.endsWith("/") ? "" : parsed.pathname}${parsed.search}`;
     return CANDIDATE_PORTS
@@ -68,6 +78,7 @@ export type DesktopBridgeSnapshot = {
 
 export interface DesktopBridgeOptions {
   onTaskSnapshotChanged?: (tasks: TaskSummary[]) => void;
+  onStateChanged?: () => void;
   onConnected?: () => void;
   hasPendingTasks?: () => Promise<boolean>;
 }
@@ -78,7 +89,7 @@ export function createDesktopBridge(options: DesktopBridgeOptions = {}) {
   let installType = "";
 
   let connectionState: DesktopConnectionState = "missing_token";
-  let connectionMessage = MISSING_PAIRING_MESSAGE;
+  let connectionMessage = "";
   let desktopVersion = "";
   let pairToken = "";
   let serverUrl = DEFAULT_SERVER_URL;
@@ -101,8 +112,12 @@ export function createDesktopBridge(options: DesktopBridgeOptions = {}) {
   }
 
   function setConnectionState(state: DesktopConnectionState, message: string) {
+    if (connectionState === state && connectionMessage === message) {
+      return;
+    }
     connectionState = state;
     connectionMessage = message;
+    options.onStateChanged?.();
   }
 
   function rejectPendingRequests(message: string) {
@@ -128,15 +143,15 @@ export function createDesktopBridge(options: DesktopBridgeOptions = {}) {
   }
 
   // Only called when queued tasks need delivery or an active socket drops; stays silent while idle.
-  function scheduleReconnect() {
+  function scheduleReconnect(shouldProbeFallbacks = true) {
     if (!pairToken || reconnectTimer !== null || isReady() || connectionState === "unauthorized") {
       return;
     }
     chrome.alarms.create(RECONNECT_ALARM, { periodInMinutes: 1 });
     reconnectTimer = self.setTimeout(() => {
       reconnectTimer = null;
-      void connect();
-    }, 2500);
+      void connect(false, shouldProbeFallbacks);
+    }, RECONNECT_DELAY_MS);
   }
 
   /** Settles exactly once; an answered socket is handed back open. A newer probe aborts this one. */
@@ -201,6 +216,11 @@ export function createDesktopBridge(options: DesktopBridgeOptions = {}) {
 
     const abort = () => lose("aborted");
 
+    const resetTimeout = (ms: number) => {
+      self.clearTimeout(timeoutId);
+      timeoutId = self.setTimeout(() => lose("timeout"), ms);
+    };
+
     const openSocket = (url: string, isPrimary: boolean) => {
       const socket = new WebSocket(url);
       activeSockets.add(socket);
@@ -208,6 +228,9 @@ export function createDesktopBridge(options: DesktopBridgeOptions = {}) {
       socket.addEventListener("open", () => {
         if (isSettled || !activeSockets.has(socket)) {
           return;
+        }
+        if (!hasReachedDesktop && !handlers.timeoutMs) {
+          resetTimeout(HANDSHAKE_TIMEOUT_MS);
         }
         hasReachedDesktop = true;
         if (isPrimary && handlers.shouldHoldFallbacksOnPrimaryOpen) {
@@ -243,7 +266,7 @@ export function createDesktopBridge(options: DesktopBridgeOptions = {}) {
           if (connectionState !== "unauthorized" && connectionState !== "missing_token") {
             desktopVersion = "";
             setConnectionState("disconnected", chrome.i18n.getMessage("disconnected"));
-            scheduleReconnect();
+            scheduleReconnect(false);
           }
           return;
         }
@@ -277,9 +300,9 @@ export function createDesktopBridge(options: DesktopBridgeOptions = {}) {
     };
 
     cancelProbe = abort;
-    if (handlers.timeoutMs) {
-      timeoutId = self.setTimeout(() => lose("timeout"), handlers.timeoutMs);
-    }
+    resetTimeout(
+      handlers.timeoutMs ?? (isLoopbackUrl(serverUrl) ? LOCAL_CONNECT_TIMEOUT_MS : REMOTE_CONNECT_TIMEOUT_MS),
+    );
     if (fallbackUrls.length > 0) {
       headStartTimer = self.setTimeout(startFallbacks, HAPPY_EYEBALLS_DELAY_MS);
     }
@@ -354,6 +377,7 @@ export function createDesktopBridge(options: DesktopBridgeOptions = {}) {
     if (url !== serverUrl) {
       serverUrl = url;
       void saveLocalState({ [SERVER_URL_KEY]: serverUrl });
+      options.onStateChanged?.();
     }
   }
 
@@ -375,7 +399,7 @@ export function createDesktopBridge(options: DesktopBridgeOptions = {}) {
       cancelProbe?.();
       desktopVersion = "";
       taskSnapshot = [];
-      setConnectionState("missing_token", MISSING_PAIRING_MESSAGE);
+      setConnectionState("missing_token", chrome.i18n.getMessage("pendingPairing"));
       return;
     }
 
@@ -384,14 +408,14 @@ export function createDesktopBridge(options: DesktopBridgeOptions = {}) {
       desktopSocket = null;
     }
 
-    setConnectionState("connecting", chrome.i18n.getMessage("connecting"));
+    if (isForced || connectionState !== "disconnected") {
+      setConnectionState("connecting", chrome.i18n.getMessage("connecting"));
+    }
 
     const attempt = (async () => {
       const result = await probeCandidates(shouldProbeFallbacks, {
         onOpen: (socket) => {
-          if (connectionState === "connecting") {
-            setConnectionState("authenticating", chrome.i18n.getMessage("authenticating"));
-          }
+          setConnectionState("authenticating", chrome.i18n.getMessage("authenticating"));
           socket.send(
             JSON.stringify({
               type: "hello",
@@ -489,26 +513,23 @@ export function createDesktopBridge(options: DesktopBridgeOptions = {}) {
     );
   }
 
-  async function sendRequest<T extends CommandResult>(
-    payload: Record<string, unknown>,
-    timeoutMs?: number,
-  ): Promise<T> {
+  async function sendRequest(payload: Record<string, unknown>): Promise<CommandResult> {
     if (!isReady() || !desktopSocket) {
       throw new Error(chrome.i18n.getMessage("disconnected"));
     }
 
     const requestId = String(payload.requestId ?? buildRequestId());
     const message = { ...payload, requestId };
-    const effectiveTimeout = timeoutMs ?? DEFAULT_REQUEST_TIMEOUT_MS;
+    const timeoutMs = payload.source === "page_media" ? PAGE_MEDIA_REQUEST_TIMEOUT_MS : DEFAULT_REQUEST_TIMEOUT_MS;
 
-    return new Promise<T>((resolve, reject) => {
+    return new Promise<CommandResult>((resolve, reject) => {
       const timeoutId = self.setTimeout(() => {
         pendingRequests.delete(requestId);
         reject(new Error(chrome.i18n.getMessage("errorResponseTimeout")));
-      }, effectiveTimeout);
+      }, timeoutMs);
 
       pendingRequests.set(requestId, {
-        resolve: (value) => resolve(value as T),
+        resolve,
         reject,
         timeoutId,
       });
@@ -531,11 +552,24 @@ export function createDesktopBridge(options: DesktopBridgeOptions = {}) {
     pairToken = String(localState[PAIR_TOKEN_KEY] ?? "").trim();
     serverUrl = String(localState[SERVER_URL_KEY] ?? DEFAULT_SERVER_URL).trim() || DEFAULT_SERVER_URL;
     shouldAutoSelectPort = Boolean(localState[SHOULD_AUTO_SELECT_PORT_KEY] ?? true);
+    if (pairToken && connectionState === "missing_token") {
+      setConnectionState("disconnected", chrome.i18n.getMessage("disconnected"));
+    } else if (!pairToken && !connectionMessage) {
+      connectionMessage = chrome.i18n.getMessage("pendingPairing");
+      options.onStateChanged?.();
+    } else {
+      options.onStateChanged?.();
+    }
   }
 
   async function setToken(token: string) {
-    pairToken = String(token ?? "").trim();
+    const nextToken = String(token ?? "").trim();
+    const tokenChanged = nextToken !== pairToken;
+    pairToken = nextToken;
     await saveLocalState({ [PAIR_TOKEN_KEY]: pairToken });
+    if (tokenChanged) {
+      options.onStateChanged?.();
+    }
     if (pairToken) {
       await connect(true);
       return;
@@ -548,21 +582,38 @@ export function createDesktopBridge(options: DesktopBridgeOptions = {}) {
       desktopSocket.close();
       desktopSocket = null;
     }
-    setConnectionState("missing_token", MISSING_PAIRING_MESSAGE);
+    setConnectionState("missing_token", chrome.i18n.getMessage("pendingPairing"));
   }
 
   async function setServerUrl(nextServerUrl: string) {
-    serverUrl = String(nextServerUrl ?? DEFAULT_SERVER_URL).trim() || DEFAULT_SERVER_URL;
+    const normalized = String(nextServerUrl ?? DEFAULT_SERVER_URL).trim() || DEFAULT_SERVER_URL;
+    const urlChanged = normalized !== serverUrl;
+    serverUrl = normalized;
     await saveLocalState({ [SERVER_URL_KEY]: serverUrl });
+    if (urlChanged) {
+      options.onStateChanged?.();
+    }
     await connect(true);
   }
 
   function onLocalStorageChanged(changes: { [key: string]: chrome.storage.StorageChange }) {
+    let changed = false;
     if (changes[PAIR_TOKEN_KEY]) {
-      pairToken = String(changes[PAIR_TOKEN_KEY].newValue ?? "").trim();
+      const next = String(changes[PAIR_TOKEN_KEY].newValue ?? "").trim();
+      if (next !== pairToken) {
+        pairToken = next;
+        changed = true;
+      }
     }
     if (changes[SERVER_URL_KEY]) {
-      serverUrl = String(changes[SERVER_URL_KEY].newValue ?? DEFAULT_SERVER_URL).trim() || DEFAULT_SERVER_URL;
+      const next = String(changes[SERVER_URL_KEY].newValue ?? DEFAULT_SERVER_URL).trim() || DEFAULT_SERVER_URL;
+      if (next !== serverUrl) {
+        serverUrl = next;
+        changed = true;
+      }
+    }
+    if (changed) {
+      options.onStateChanged?.();
     }
     if (changes[SHOULD_AUTO_SELECT_PORT_KEY]) {
       shouldAutoSelectPort = Boolean(changes[SHOULD_AUTO_SELECT_PORT_KEY].newValue ?? true);
@@ -583,9 +634,14 @@ export function createDesktopBridge(options: DesktopBridgeOptions = {}) {
     };
   }
 
-  function onReconnectAlarm(alarm: chrome.alarms.Alarm) {
-    if (alarm.name === RECONNECT_ALARM) {
+  async function onReconnectAlarm(alarm: chrome.alarms.Alarm) {
+    if (alarm.name !== RECONNECT_ALARM) {
+      return;
+    }
+    if (await options.hasPendingTasks?.()) {
       void connect();
+    } else {
+      clearReconnect();
     }
   }
 
