@@ -277,6 +277,7 @@ class TaskService:
     taskPaused = Signal(object)
     taskCompleted = Signal(object)
     taskFailed = Signal(object)
+    taskRedownloaded = Signal(object)
     tasksAllCompleted = Signal()
     runningChanged = Signal(bool)
     seedingStarted = Signal(object)
@@ -444,6 +445,7 @@ class TaskService:
             task.deleteFiles()
             task.reset()
             self._flushSoon()
+            self.taskRedownloaded.emit(task)
             self._schedule(task)
         self._cancelWork(task, finished=onStopped)
 

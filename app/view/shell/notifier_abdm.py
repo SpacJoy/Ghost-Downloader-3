@@ -22,6 +22,7 @@ class AbdmNotifier(Notifier):
         self._plan = plan
         super().__init__(taskService, speedChanged, submit, activate, isWindowAway)
         self._taskWindows: dict[str, AbdmPopup] = {}
+        taskService.taskRedownloaded.connect(self._onTaskRedownloaded)
 
     def openTaskPopup(self, task) -> None:
         if self._isClosed:
@@ -35,6 +36,7 @@ class AbdmNotifier(Notifier):
     def close(self) -> None:
         if self._isClosed:
             return
+        self._taskService.taskRedownloaded.disconnect(self._onTaskRedownloaded)
         for popupId in list(self._taskWindows):
             self._removeTaskWindow(popupId)
         super().close()
@@ -96,6 +98,18 @@ class AbdmNotifier(Notifier):
     def _onTaskStarted(self, task) -> None:
         if task.taskId not in self._candidates:
             return
+        self._candidates.discard(task.taskId)
+        if cfg.noticeStyle.value != NoticeStyle.POPUP or cfg.taskPopupPlace.value == TaskPopupPlace.OFF:
+            return
+        self._openTaskWindow(task)
+
+    def _onTaskRedownloaded(self, task) -> None:
+        if self._isClosed:
+            return
+        popupId = f"{TASK_POPUP_PREFIX}{task.taskId}"
+        # 重新下载沿用原来的 taskId，先把旧的完成窗或进度窗关掉，否则只会抬起旧窗
+        self._removeTaskWindow(popupId)
+        # 重新下载不会发 taskAdded，这里直接开进度窗；清掉候选避免随后 taskStarted 再开一次
         self._candidates.discard(task.taskId)
         if cfg.noticeStyle.value != NoticeStyle.POPUP or cfg.taskPopupPlace.value == TaskPopupPlace.OFF:
             return
