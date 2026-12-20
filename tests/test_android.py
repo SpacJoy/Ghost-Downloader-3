@@ -26,6 +26,7 @@ DESKTOP_ONLY = {
     ("GeneralDownload", "HistoryDownloadFolder"),
     ("GeneralDownload", "RecentFolders"),
     ("Notice", "TaskPopupPlace"),
+    ("Notice", "PopupStyle"),
     ("Notice", "SoundEnabled"),
     ("Notice", "Style"),
     ("Personalization", "BackgroundEffect"),

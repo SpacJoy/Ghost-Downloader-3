@@ -250,10 +250,10 @@ def startApp(application: Application, primaryInstance: PrimaryInstance, isSilen
     from app.platform.desktop_notification import (
         buildClipboardRequest, buildPairRequest, buildParseFailed,
     )
-    from app.view.shell.notifier import Notifier
+    from app.view.shell.notifier_factory import createNotifier
 
     activate = signalBus.activationRequested.emit
-    notifier = Notifier(
+    notifier = createNotifier(
         taskService, speedMeter.speedChanged, coroutineRunner.submit, activate,
         isWindowAway=lambda: window is None or not window.isVisible() or window.isMinimized(),
         plan=plan,

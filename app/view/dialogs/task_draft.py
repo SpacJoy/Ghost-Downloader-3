@@ -4,11 +4,8 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from PySide6.QtCore import QEvent, QPoint, Qt, QTimer
-from PySide6.QtGui import QColor, QTextCursor
-from PySide6.QtWidgets import (
-    QApplication, QDialog, QFileDialog, QHBoxLayout, QSizePolicy, QVBoxLayout,
-)
-from loguru import logger
+from PySide6.QtGui import QColor, QTextCursor, QTextOption
+from PySide6.QtWidgets import QApplication, QDialog, QFileDialog, QHBoxLayout, QSizePolicy, QVBoxLayout
 from qframelesswindow import FramelessDialog
 from qfluentwidgets import (
     FluentIcon, FluentStyleSheet, FluentTitleBar,
@@ -19,11 +16,9 @@ from qfluentwidgets import (
 
 from app.config.cfg import cfg
 from app.view.cards.draft_cards import FailedDraftCard
-from app.view.components.card_groups import DraftCardGroup
-from app.view.components.draft_form import (
-    CategoryRow, MetaColumn, NameRow, PathRow, SubworkerRow, UrlRow,
-)
-from app.view.components.editors import addRecentFolder
+from app.view.components.card_groups import DraftCardGroup, OptionCardGroup
+from app.view.components.editors import AutoSizingEdit, addRecentFolder
+from app.view.components.option_cards import OutputFolderCard, SubworkerCountCard
 from app.i18n import toLocalizedError
 
 if TYPE_CHECKING:
@@ -90,19 +85,13 @@ class TaskDraftDialog(MessageBoxBase):
         self._isStandalone = False
         self._dragPos = QPoint()
         self.titleLabel = SubtitleLabel(self.tr("添加任务"), self)
-        self.urlRow = UrlRow(self)
-        self.categoryRow = CategoryRow(categoryService, self)
-        self.pathRow = PathRow(self)
-        self.nameRow = NameRow(self)
-        self.subworkerRow = SubworkerRow(self)
-        self.metaColumn = MetaColumn(self)
+        self.urlEdit = AutoSizingEdit(self)
         self.progressBar = IndeterminateProgressBar(self)
         self.draftGroup = DraftCardGroup(self)
+        self.optionGroup = OptionCardGroup(self)
         self.batchButton = PushButton(FluentIcon.COPY, self.tr("批量添加"), self)
         self.importButton = PushButton(FluentIcon.FOLDER_ADD, self.tr("导入文件"), self)
         self.headerLayout = QHBoxLayout()
-        self.formLayout = QVBoxLayout()
-        self.mainLayout = QHBoxLayout()
 
         self._initWidget()
         self._initLayout()
@@ -112,14 +101,12 @@ class TaskDraftDialog(MessageBoxBase):
     def isActive(self) -> bool:
         return self.isVisible() or (self._isStandalone and self._standaloneWrapper.isVisible())
 
-    @property
-    def urlEdit(self):
-        return self.urlRow.edit
-
     def _initWidget(self) -> None:
         self.hide()
         self._standaloneWrapper.setWindowTitle(self.titleLabel.text())
         self.widget.setFixedWidth(700)
+        self.urlEdit.setPlaceholderText(self.tr("添加多个下载链接时，请确保每行只有一个下载链接"))
+        self.urlEdit.setWordWrapMode(QTextOption.WrapMode.NoWrap)
         self.progressBar.hide()
         self._fileTypes = self._featureService.fileTypes()
         self.importButton.setVisible(bool(self._fileTypes))
@@ -138,43 +125,24 @@ class TaskDraftDialog(MessageBoxBase):
         self.buttonLayout.insertWidget(0, self.downloadButton, 1, Qt.AlignmentFlag.AlignVCenter)
         self.cancelButton.setText(self.tr("取消"))
 
+        self.optionGroup.addCard(OutputFolderCard(self.optionGroup))
+        self.optionGroup.addCard(SubworkerCountCard(self.optionGroup))
+
     def _initLayout(self) -> None:
         self.headerLayout.addWidget(self.titleLabel)
         self.headerLayout.addStretch(1)
         self.headerLayout.addWidget(self.batchButton)
         self.headerLayout.addWidget(self.importButton)
-
-        self.formLayout.setContentsMargins(0, 0, 0, 0)
-        self.formLayout.setSpacing(8)
-        self.formLayout.addWidget(self.categoryRow)
-        self.formLayout.addWidget(self.pathRow)
-        self.formLayout.addWidget(self.nameRow)
-
-        self.mainLayout.setContentsMargins(0, 0, 0, 0)
-        self.mainLayout.setSpacing(16)
-        self.mainLayout.addLayout(self.formLayout, 1)
-        self.mainLayout.addWidget(self.metaColumn, 0, Qt.AlignmentFlag.AlignTop | Qt.AlignmentFlag.AlignRight)
-
         self.viewLayout.addLayout(self.headerLayout)
-        self.viewLayout.addWidget(self.urlRow)
+        self.viewLayout.addWidget(self.urlEdit)
         self.viewLayout.addWidget(self.progressBar)
-        self.viewLayout.addLayout(self.mainLayout)
-        self.viewLayout.addWidget(self.subworkerRow)
         self.viewLayout.addWidget(self.draftGroup)
-
-        self.draftGroup.setVisible(False)
+        self.viewLayout.addWidget(self.optionGroup)
 
     def _bind(self) -> None:
         self._parseTimer.setInterval(1000)
         self._parseTimer.timeout.connect(self._onParseNeeded)
-        self.urlRow.edit.textChanged.connect(self._parseTimer.start)
-        self.urlRow.pasteRequested.connect(self._onPasteClicked)
-        self.categoryRow.changed.connect(self._onParseNeeded)
-        self.categoryRow.setVisible(cfg.isCategoryEnabled.value)
-        cfg.isCategoryEnabled.valueChanged.connect(self._onCategoryEnabledChanged)
-        self.pathRow.folderPicker.pathChanged.connect(self._onOptionsChanged)
-        self.subworkerRow.slider.valueChanged.connect(self._onOptionsChanged)
-        self.nameRow.changed.connect(self._applyName)
+        self.urlEdit.textChanged.connect(self._parseTimer.start)
 
         self._draft.parsingBusyChanged.connect(self.progressBar.setVisible, owner=self)
         self._draft.parseSucceeded.connect(self._onParseSucceeded, owner=self)
@@ -192,12 +160,12 @@ class TaskDraftDialog(MessageBoxBase):
         from app.platform.desktop import raiseWindow
 
         if not self.isActive:
-            self._resetOptions()
+            self.optionGroup.reset()
 
         if self._isStandalone and self._standaloneWrapper.isVisible():
             raiseWindow(self._standaloneWrapper)
-            self.urlRow.edit.setFocus()
-            self.urlRow.edit.moveCursor(QTextCursor.MoveOperation.End)
+            self.urlEdit.setFocus()
+            self.urlEdit.moveCursor(QTextCursor.MoveOperation.End)
             return
 
         if self.isVisible() and not self._isStandalone:
@@ -210,16 +178,16 @@ class TaskDraftDialog(MessageBoxBase):
 
         raiseWindow(self._standaloneWrapper)
 
-        if not self.urlRow.edit.toPlainText().strip():
+        if not self.urlEdit.toPlainText().strip():
             urls = self._clipboardUrls()
             if urls:
-                self.urlRow.edit.appendPlainText("\n".join(urls))
-        self.urlRow.edit.setFocus()
-        self.urlRow.edit.moveCursor(QTextCursor.MoveOperation.End)
+                self.urlEdit.appendPlainText("\n".join(urls))
+        self.urlEdit.setFocus()
+        self.urlEdit.moveCursor(QTextCursor.MoveOperation.End)
 
     def showMask(self) -> int:
         if not self.isActive:
-            self._resetOptions()
+            self.optionGroup.reset()
         if self._isStandalone:
             self._toMask()
 
@@ -230,12 +198,12 @@ class TaskDraftDialog(MessageBoxBase):
         self.setShadowEffect(60, (0, 10), QColor(0, 0, 0, 50))
         self.setMaskColor(QColor(0, 0, 0, 76))
 
-        if not self.urlRow.edit.toPlainText().strip():
+        if not self.urlEdit.toPlainText().strip():
             urls = self._clipboardUrls()
             if urls:
-                self.urlRow.edit.appendPlainText("\n".join(urls))
-        self.urlRow.edit.setFocus()
-        self.urlRow.edit.moveCursor(QTextCursor.MoveOperation.End)
+                self.urlEdit.appendPlainText("\n".join(urls))
+        self.urlEdit.setFocus()
+        self.urlEdit.moveCursor(QTextCursor.MoveOperation.End)
 
         return self.exec()
 
@@ -246,20 +214,17 @@ class TaskDraftDialog(MessageBoxBase):
         toAdd = [stripped for u in urls if (stripped := u.strip()) and stripped not in existing]
         if not toAdd:
             return
-        self.urlRow.edit.appendPlainText("\n".join(toAdd))
+        self.urlEdit.appendPlainText("\n".join(toAdd))
         self._parseTimer.stop()
         self._onParseNeeded()
 
     def addParsedTasks(self, tasks: list[Task], error: TaskError | None = None) -> None:
         if not tasks:
             return
-        # 浏览器扩展/aria2 推过来的任务：addParsedTasks 里 emit 时输入框还是空的，
-        # 等 URL 落进输入框后再刷一次，文件名才会回填
         newUrls = self._draft.addParsedTasks(tasks)
         if newUrls:
-            self.urlRow.edit.appendPlainText("\n".join(newUrls))
+            self.urlEdit.appendPlainText("\n".join(newUrls))
         self._parseTimer.stop()
-        self._refreshStats()
         if error is not None:
             QTimer.singleShot(0, lambda: self._showAddError(tasks, error))
 
@@ -267,19 +232,16 @@ class TaskDraftDialog(MessageBoxBase):
         if code == QDialog.DialogCode.Accepted:
             self._draft.confirm(autoStart=autoStart)
             if self._draft.urls():
-                self.urlRow.edit.setPlainText("\n".join(self._draft.urls()))
+                self.urlEdit.setPlainText("\n".join(self._draft.urls()))
                 return
-            addRecentFolder(str(self.pathRow.options()["outputFolder"]))
+            addRecentFolder(str(self.optionGroup.options()["outputFolder"]))
         else:
             self._draft.clear()
 
-        self.urlRow.edit.clear()
+        self.urlEdit.clear()
         self._parseTimer.stop()
         self.draftGroup.clear()
         self.draftGroup.updateStats(0, 0, 0)
-        self.draftGroup.setVisible(False)
-        self.nameRow.setName("")
-        self.metaColumn.setMeta(0, None)
 
         if self._isStandalone:
             self._standaloneWrapper.hide()
@@ -335,48 +297,16 @@ class TaskDraftDialog(MessageBoxBase):
         if self.validate():
             self.done(QDialog.DialogCode.Accepted, autoStart=autoStart)
 
-    def _options(self) -> dict:
-        options: dict = {}
-        options.update(self.categoryRow.options())
-        options.update(self.pathRow.options())
-        options.update(self.subworkerRow.options())
-        return options
-
-    def _resetOptions(self) -> None:
-        self.categoryRow.reset()
-        self.pathRow.reset()
-        self.subworkerRow.reset()
-
-    def _onCategoryEnabledChanged(self, isEnabled: bool) -> None:
-        self.categoryRow.setVisible(isEnabled)
-        self.categoryRow.applyDefault()
-        self._onParseNeeded()
-
-    def _onOptionsChanged(self) -> None:
-        self._draft.setBaseOptions(self._options())
-
     def _onParseNeeded(self) -> None:
-        self._draft.setBaseOptions(self._options())
+        self._draft.setBaseOptions(self.optionGroup.options())
         self._draft.setUrls(self._urls())
 
     def _onParseSucceeded(self, url: str, task: Task) -> None:
-        # 先回填名字再建卡片：建卡片出问题不该把文件名一起丢掉
-        self._refreshStats()
-        try:
-            self._buildCard(url)
-        except Exception:
-            logger.opt(exception=True).warning("构建解析结果卡片失败 {}", url)
-
-    def _buildCard(self, url: str) -> None:
-        task = self._draft.taskByUrl(url)
-        if task is None:
-            return
         card = self._featureService.draftCard(task, self.draftGroup)
-        if card is None:
-            return
         card.categoryPicked.connect(lambda cid: self._draft.setUrlCategory(url, cid))
         card.editRequested.connect(lambda u=url: self._onEditRequested(u))
         self.draftGroup.addCard(url, card)
+        self._refreshStats()
 
     def _onEditRequested(self, url: str) -> None:
         from app.view.dialogs.edit_task import DraftEditDialog
@@ -390,37 +320,11 @@ class TaskDraftDialog(MessageBoxBase):
 
     def _onParseFailed(self, url: str, error: TaskError) -> None:
         if url not in self._urls():
-            self.urlRow.edit.appendPlainText(url)
+            self.urlEdit.appendPlainText(url)
         card = FailedDraftCard(url, toLocalizedError(error), self.draftGroup)
         card.refreshRequested.connect(lambda: self._draft.refresh(url))
         self.draftGroup.addCard(url, card)
         self._refreshStats()
-
-    def _onPasteClicked(self) -> None:
-        urls = self._clipboardUrls()
-        if not urls:
-            text = QApplication.clipboard().text().strip()
-            urls = [line.strip() for line in text.splitlines() if line.strip()]
-        if not urls:
-            return
-        self.addUrls(urls)
-        self.urlRow.edit.setFocus()
-        self.urlRow.edit.moveCursor(QTextCursor.MoveOperation.End)
-
-    def _applyName(self, name: str) -> None:
-        urls = self._urls()
-        if len(urls) != 1:
-            return
-        task = self._draft.taskByUrl(urls[0])
-        if task is None:
-            return
-        if not name:
-            self.nameRow.setName(task.name)
-            return
-        if task.name == name:
-            return
-        task.setName(name)
-        self._buildCard(urls[0])
 
     def _showAddError(self, tasks: list[Task], error: TaskError) -> None:
         bar = InfoBar(
@@ -445,7 +349,7 @@ class TaskDraftDialog(MessageBoxBase):
             return
         cfg.set(cfg.downloadFolder, folder)
         addRecentFolder(folder)
-        self.pathRow.reset()
+        self.optionGroup.reset()
         bar.close()
 
     def _onItemsChanged(self) -> None:
@@ -455,60 +359,15 @@ class TaskDraftDialog(MessageBoxBase):
     def _onCleared(self) -> None:
         self.draftGroup.clear()
         self.draftGroup.updateStats(0, 0, 0)
-        self._refreshStats()
 
     def _refreshStats(self) -> None:
-        urls = self._urls()
-        tasks = [self._draft.taskByUrl(url) for url in urls]
-        # 名字先刷：后面的统计、卡片刷新出异常也不该把文件名一起丢掉
-        self._refreshNameRow(urls, tasks)
+        tasks = [self._draft.taskByUrl(url) for url in self._draft.urls()]
         successCount = sum(1 for t in tasks if t is not None)
         totalSize = sum(t.fileSize for t in tasks if t is not None and t.fileSize > 0)
         self.draftGroup.updateStats(successCount, self._draft.failCount(), totalSize)
-        self._refreshMeta(tasks)
-        self._refreshParseSection(urls)
-
-    def _refreshMeta(self, tasks: list) -> None:
-        if len(tasks) == 1 and tasks[0] is not None:
-            task = tasks[0]
-            self.metaColumn.setMeta(task.fileSize, self._canResume(task))
-            return
-        totalSize = sum(t.fileSize for t in tasks if t is not None and t.fileSize > 0)
-        self.metaColumn.setMeta(totalSize, None)
-
-    def _canResume(self, task: Task) -> bool | None:
-        steps = task.steps
-        if not steps:
-            return None
-        return getattr(steps[0], "canUseRangeRequests", None)
-
-    def _refreshNameRow(self, urls: list[str], tasks: list) -> None:
-        if len(urls) == 1:
-            task = tasks[0]
-        elif not urls:
-            # 解析回调可能早于 URL 落进输入框，这时以草稿里唯一的条目为准
-            items = self._draft.items()
-            task = items[0].task if len(items) == 1 else None
-        else:
-            task = None
-        if task is None:
-            self.nameRow.setName("")
-            return
-        if not self.nameRow.name():
-            self.nameRow.setName(task.name)
-
-    def _refreshParseSection(self, urls: list[str]) -> None:
-        if not urls:
-            self.draftGroup.setVisible(False)
-            return
-        if len(urls) > 1:
-            self.draftGroup.setVisible(True)
-            return
-        item = self._draft.itemByUrl(urls[0])
-        self.draftGroup.setVisible(item is not None and item.error is not None)
 
     def _urls(self) -> list[str]:
-        text = self.urlRow.edit.toPlainText()
+        text = self.urlEdit.toPlainText()
         if not text:
             return []
         return [line.strip() for line in text.splitlines() if line.strip()]

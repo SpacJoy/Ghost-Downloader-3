@@ -15,7 +15,7 @@ from qfluentwidgets import (
     isDarkTheme, themeColor,
 )
 
-from app.config.cfg import canShowPopup, cfg
+from app.config.cfg import PopupStyle, canShowPopup, cfg
 from app.format import toReadableSize, toReadableTime
 from app.checksum import ALGORITHMS, COMMON_ALGORITHMS
 from app.models.task import TaskStatus, SpecialFileSize
@@ -451,7 +451,8 @@ class TaskCard(CardWidget):
             showProgress = Action(FluentIcon.BACK_TO_WINDOW, self.tr("在单独弹窗中显示下载进度"), self)
             showProgress.triggered.connect(lambda: signalBus.taskPopupRequested.emit(self._task))
             menu.addAction(showProgress)
-        elif (self._task.status == TaskStatus.COMPLETED and canShowPopup()
+        elif (cfg.popupStyle.value == PopupStyle.ABDM
+              and self._task.status == TaskStatus.COMPLETED and canShowPopup()
               and self._task.hasOutputFile and isExisting(self._task.outputPath)):
             showDone = Action(FluentIcon.BACK_TO_WINDOW, self.tr("在单独弹窗中显示"), self)
             showDone.triggered.connect(lambda: signalBus.taskPopupRequested.emit(self._task))

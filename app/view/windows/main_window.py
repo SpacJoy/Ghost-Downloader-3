@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import sys
 from collections.abc import Callable
-from functools import cached_property
 from typing import TYPE_CHECKING
 
 from PySide6.QtCore import QCoreApplication, QEvent, QRect, QUrl, QTimer, Qt
@@ -17,7 +16,7 @@ from qfluentwidgets.common import qrouter
 from qfluentwidgets.common.style_sheet import updateStyleSheet
 from qfluentwidgets.components.dialog_box.mask_dialog_base import MaskDialogBase
 
-from app.config.cfg import CloseMode, cfg
+from app.config.cfg import CloseMode, PopupStyle, cfg
 from app.config.constants import DONATE_URL, FEEDBACK_URL
 from app.config.paths import APP_DATA_DIR
 from app.platform.desktop import raiseWindow, revealInFolder
@@ -289,14 +288,20 @@ class MainWindow(MSFluentWindow):
         except TaskError as e:
             self.addTasks([task], e)
 
-    @cached_property
+    @property
     def _draftDialog(self) -> TaskDraftDialog:
-        from app.view.dialogs.task_draft import TaskDraftDialog
-        dialog = TaskDraftDialog(
-            self._draft, self._featureService, self._categoryService,
-            parent=self,
-        )
-        dialog.pathRow.settingsRequested.connect(self.showSettings)
+        dialog = self.__dict__.get("_draftDialogInstance")
+        isAbdm = cfg.popupStyle.value == PopupStyle.ABDM
+        if dialog is None or (not dialog.isActive and getattr(dialog, "isAbdm", False) != isAbdm):
+            # 弹窗风格切换后，下次打开添加任务窗口时换成对应风格的实例
+            if dialog is not None:
+                dialog.deleteLater()
+            from app.view.dialogs.task_draft_factory import createTaskDraftDialog
+            dialog = createTaskDraftDialog(
+                self._draft, self._featureService, self._categoryService,
+                parent=self, onSettingsRequested=self.showSettings,
+            )
+            self.__dict__["_draftDialogInstance"] = dialog
         return dialog
 
     def onPairRequested(self, request: PairRequest) -> None:

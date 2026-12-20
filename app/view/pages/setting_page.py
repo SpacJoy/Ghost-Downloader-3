@@ -14,7 +14,7 @@ from qfluentwidgets import (
 
 from app.view.components.scroll_area import FastScrollArea, PAGE_MARGIN
 
-from app.config.cfg import NoticeStyle, canShowPopup, cfg
+from app.config.cfg import NoticeStyle, PopupStyle, TaskPopupPlace, canShowPopup, cfg
 from app.i18n import toLanguageText, toLocalizedError
 from app.models.task import toTaskError
 from app.services.port_listener import ListenStatus
@@ -415,9 +415,16 @@ class SettingPage(QWidget):
         self.taskPopupCard = ComboBoxSettingCard(
             cfg.taskPopupPlace, FluentIcon.SPEED_HIGH, self.tr("新建任务的下载进度"),
             self.tr("选择新建任务下载进度的显示方式"),
-            texts=[self.tr("通过弹窗显示"), self.tr("不显示")],
+            texts=[self.tr("不显示"), self.tr("通过弹窗显示"), self.tr("显示于任务栏")],
         )
         self.taskPopupCard.setEnabled(cfg.noticeStyle.value == NoticeStyle.POPUP)
+        self.popupStyleCard = ComboBoxSettingCard(
+            cfg.popupStyle, FluentIcon.BRUSH, self.tr("弹窗风格"),
+            self.tr("选择任务进度、完成提示和添加任务对话框的界面风格"),
+            texts=[{PopupStyle.CLASSIC: self.tr("经典"), PopupStyle.ABDM: "ABDM"}[style]
+                   for style in cfg.popupStyle.options],
+        )
+        self._applyTaskPopupOptions()
 
         self.commandLineToolCard = PushSettingCard(
             "", FluentIcon.COMMAND_PROMPT, self.tr("命令行工具"),
@@ -442,6 +449,7 @@ class SettingPage(QWidget):
             SwitchSettingCard(FluentIcon.VOLUME, self.tr("下载完成提示音"),
                               self.tr("下载完成时播放提示音，关闭通知方式时同样生效"), cfg.isNoticeSoundEnabled),
             *([self.taskPopupCard] if NoticeStyle.POPUP in cfg.noticeStyle.options else []),
+            self.popupStyleCard,
             ClipboardSettingCard(self._featureService.packs),
         ]
         if canShowPopup():
@@ -520,6 +528,7 @@ class SettingPage(QWidget):
         if sys.platform == "darwin":
             cfg.shouldShowDockIcon.valueChanged.connect(self.showDockSpeedCard.setEnabled)
         cfg.noticeStyle.valueChanged.connect(self._onNoticeStyleChanged)
+        cfg.popupStyle.valueChanged.connect(self._applyTaskPopupOptions)
         if canShowPopup():
             cfg.isClipboardListenerEnabled.valueChanged.connect(self.clipboardAskCard.setEnabled)
 
@@ -542,6 +551,35 @@ class SettingPage(QWidget):
 
     def _onNoticeStyleChanged(self, _value=None) -> None:
         self.taskPopupCard.setEnabled(cfg.noticeStyle.value == NoticeStyle.POPUP)
+
+    def _applyTaskPopupOptions(self, _value=None) -> None:
+        # ABDM 的进度窗是独立窗口，不提供“显示于任务栏”这一项
+        if cfg.popupStyle.value == PopupStyle.ABDM:
+            options = (
+                (TaskPopupPlace.OFF, self.tr("不显示")),
+                (TaskPopupPlace.CORNER, self.tr("通过弹窗显示")),
+            )
+        else:
+            options = (
+                (TaskPopupPlace.OFF, self.tr("不显示")),
+                (TaskPopupPlace.CORNER, self.tr("通过弹窗显示")),
+                (TaskPopupPlace.TASKBAR, self.tr("显示于任务栏")),
+            )
+        card = self.taskPopupCard
+        combo = card.comboBox
+        current = cfg.taskPopupPlace.value
+        if cfg.popupStyle.value == PopupStyle.ABDM and current == TaskPopupPlace.TASKBAR:
+            current = TaskPopupPlace.CORNER
+        combo.blockSignals(True)
+        try:
+            combo.clear()
+            for option, text in options:
+                combo.addItem(text, userData=option)
+            card.optionToText = dict(options)
+            combo.setCurrentIndex(combo.findData(current))
+        finally:
+            combo.blockSignals(False)
+        card.setEnabled(cfg.noticeStyle.value == NoticeStyle.POPUP)
 
     def _onAutoSelectPortChanged(self, isAuto: bool) -> None:
         self.browserPortCard.setEnabled(not isAuto)
