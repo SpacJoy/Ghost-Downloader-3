@@ -6,6 +6,10 @@ r"""启动源码版 Ghost Downloader，改完代码后快速重启测试。
     .venv\Scripts\python.exe scripts\run.py --kill     # 只杀掉正在跑的实例
     .venv\Scripts\python.exe scripts\run.py --list     # 只列出正在跑的实例
     .venv\Scripts\python.exe scripts\run.py --log      # 启动后跟随日志输出
+    .venv\Scripts\python.exe scripts\run.py --sync     # 只同步依赖，不启动
+    .venv\Scripts\python.exe scripts\run.py --no-sync  # 启动前跳过依赖同步
+
+启动前默认先跑 uv sync，让 .venv 和 uv.lock 对齐；uv 缺失或同步失败时提示并继续用现有环境。
 
 为什么启动前要先杀：程序用 QSharedMemory 做单实例锁，抢不到锁的新实例会把参数转给老实例然后自己退出，
 表现就是"点了没反应"。安装版 exe 也占同一把锁，所以一并处理。
@@ -13,6 +17,7 @@ r"""启动源码版 Ghost Downloader，改完代码后快速重启测试。
 import argparse
 import json
 import os
+import shutil
 import subprocess
 import sys
 import time
@@ -67,6 +72,23 @@ def killInstances() -> int:
         return 1
     print("旧实例已全部退出。")
     return 0
+
+
+def syncDependencies() -> int:
+    """启动前对齐依赖；uv 可能装了但没进当前 PATH，默认安装位置也找一下。"""
+    uv = shutil.which("uv")
+    if uv is None:
+        default = Path(os.environ.get("USERPROFILE", "")) / ".local" / "bin" / "uv.exe"
+        if default.is_file():
+            uv = str(default)
+    if uv is None:
+        print("找不到 uv，跳过依赖同步（先安装 uv 或把它加进 PATH）。")
+        return 1
+    print("同步依赖（uv sync）...")
+    result = subprocess.run([uv, "sync"], cwd=str(ROOT))
+    if result.returncode != 0:
+        print(f"uv sync 失败（退出码 {result.returncode}）。")
+    return result.returncode
 
 
 def shorten(text: str, limit: int = 110) -> str:
@@ -134,6 +156,8 @@ def main() -> int:
     parser.add_argument("--list", action="store_true", help="只列出正在跑的实例")
     parser.add_argument("--log", action="store_true", help="启动后跟随日志")
     parser.add_argument("--no-kill", action="store_true", help="启动前不杀旧实例")
+    parser.add_argument("--sync", action="store_true", help="只同步依赖，不启动")
+    parser.add_argument("--no-sync", action="store_true", help="启动前跳过 uv sync")
     args = parser.parse_args()
 
     if args.list:
@@ -147,8 +171,13 @@ def main() -> int:
     if args.kill:
         return killInstances()
 
+    if args.sync:
+        return syncDependencies()
+
     if not args.no_kill:
         killInstances()
+    if not args.no_sync and syncDependencies() != 0:
+        print("继续用现有虚拟环境启动。")
     code = startForeground() if args.fg else startBackground()
     if code == 0 and args.log and not args.fg:
         followLog()

@@ -8,10 +8,11 @@
 .DESCRIPTION
     程序用 QSharedMemory 做单实例锁，抢不到锁的新实例会把参数转给老实例然后自己退出，
     表现就是"改了代码重启却没变化"。安装版 exe 占同一把锁，所以启动前一并清掉。
+    启动或打包前会先跑 uv sync，让 .venv 和 uv.lock 对齐。
 
 .PARAMETER Mode
     跳过菜单直接执行：bg（后台）、fg（前台）、log（启动并跟随日志）、list（只看实例）、kill（只杀）、
-    package（Nuitka 打包）。
+    sync（只同步依赖）、package（Nuitka 打包）。
 
 .PARAMETER Arch
     打包的目标架构：x86_64 或 arm64。Nuitka 不能交叉编译，必须和本机一致，默认本机。
@@ -29,7 +30,7 @@
     .\scripts\run.ps1 -Mode package -Version 4.6.1 -Installer
 #>
 param(
-    [ValidateSet("bg", "fg", "log", "list", "kill", "package")]
+    [ValidateSet("bg", "fg", "log", "list", "kill", "sync", "package")]
     [string]$Mode,
     [ValidateSet("x86_64", "arm64")]
     [string]$Arch,
@@ -96,6 +97,27 @@ function Stop-Instances {
     }
     Write-Host "旧实例已全部退出。" -ForegroundColor Green
     return $true
+}
+
+function Sync-Dependencies {
+    # uv 可能装了但没进当前 PATH，默认安装位置也找一下
+    $uvCommand = Get-Command uv -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
+    $uvPath = if ($uvCommand) { $uvCommand.Source } else { Join-Path $env:USERPROFILE ".local\bin\uv.exe" }
+    if (-not (Test-Path $uvPath)) {
+        Write-Host "找不到 uv，跳过依赖同步（先安装 uv 或把它加进 PATH）。" -ForegroundColor DarkYellow
+        return
+    }
+    Write-Host "同步依赖（uv sync）..." -ForegroundColor Cyan
+    Push-Location $Root
+    try {
+        & $uvPath sync
+    }
+    finally {
+        Pop-Location
+    }
+    if ($LASTEXITCODE -ne 0) {
+        Write-Host "依赖同步失败（退出码 $LASTEXITCODE），继续用现有虚拟环境。" -ForegroundColor DarkYellow
+    }
 }
 
 function Start-Background {
@@ -188,6 +210,7 @@ function Run-Package {
 
     if (-not (Stop-Instances)) { return }
 
+    Sync-Dependencies
     Write-Host "开始构建：版本 $targetVersion，架构 $targetArch" -ForegroundColor Cyan
     & $Python $Deploy --version $targetVersion
     if ($LASTEXITCODE -ne 0) {
@@ -251,16 +274,20 @@ function Invoke-Mode {
     switch ($Name) {
         "list" { Show-Instances }
         "kill" { [void](Stop-Instances) }
+        "sync" { Sync-Dependencies }
         "bg" {
             if (-not (Stop-Instances)) { return }
+            Sync-Dependencies
             Start-Background
         }
         "fg" {
             if (-not (Stop-Instances)) { return }
+            Sync-Dependencies
             Start-Foreground
         }
         "log" {
             if (-not (Stop-Instances)) { return }
+            Sync-Dependencies
             Start-Background
             Watch-Log
         }
@@ -282,6 +309,7 @@ while ($true) {
     Write-Host "  4. 只看正在运行的实例"
     Write-Host "  5. 只杀旧实例"
     Write-Host "  6. 打包（Nuitka 构建，默认出安装包）"
+    Write-Host "  7. 同步依赖（uv sync）"
     Write-Host "  0. 退出"
     Write-Host ""
     $choice = Read-Host "选一个"
@@ -300,12 +328,13 @@ while ($true) {
             $installerInput = Read-Host "要安装包吗？回车出，只要 dist 目录就输入 n"
             Run-Package -TargetArch $archInput -TargetVersion $versionInput -WithInstaller:($installerInput -notmatch "^n")
         }
+        "7" { Invoke-Mode -Name "sync" }
         "0" { return }
         default { Write-Host "没有这一项，重新选。" -ForegroundColor DarkYellow }
     }
 
     # 前台模式回来后就回到菜单，方便改代码再起
-    if ($choice.Trim() -in @("1", "2", "3", "4", "5", "6")) {
+    if ($choice.Trim() -in @("1", "2", "3", "4", "5", "6", "7")) {
         Write-Host ""
         [void](Read-Host "按回车回到菜单")
         # 输出被重定向时没有控制台句柄，Clear-Host 会抛错，出错就只空一行
