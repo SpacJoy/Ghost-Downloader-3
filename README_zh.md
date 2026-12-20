@@ -11,6 +11,15 @@
   <tbody>
     <tr>
       <td align="center" valign="middle" width="346">
+        <a href="https://timidata.com/?utm_source=xiaoyouchr&amp;utm_medium=referral&amp;utm_campaign=xiaoyouchr"><img width="320" alt="TimiData AD" src=".github/assets/ad/TimiData.webp" /></a>
+      </td>
+      <td valign="middle">
+        <a href="https://timidata.com/?utm_source=xiaoyouchr&amp;utm_medium=referral&amp;utm_campaign=xiaoyouchr">TimiData</a> – 全球高品质住宅代理服务商<br />
+        为跨地区资源下载、网页采集及自动化任务提供可靠的住宅代理服务。支持精准地区定位、轮换与粘性会话、HTTP/SOCKS5 协议，住宅流量永久有效。住宅代理低至 $0.2/GB，灵活套餐满足不同业务需求，现可申请免费测试！
+      </td>
+    </tr>
+    <tr>
+      <td align="center" valign="middle" width="346">
         <a href="https://www.swiftproxy.net/?ref=GhostDownloader"><img width="320" alt="Swiftproxy AD" src=".github/assets/ad/Swiftproxy_zh.webp" /></a>
       </td>
       <td valign="middle">
@@ -23,7 +32,12 @@
         <a href="https://ipstar.io/?referrer=ghost"><img width="320" alt="IPStar AD" src=".github/assets/ad/IPStar_zh.webp" /></a>
       </td>
       <td valign="middle">
-        <a href="https://ipstar.io/?referrer=ghost">IPStar</a> 是一家专业的全球住宅IP代理解决方案提供商，在全球190多个国家和地区拥有合法来源的纯净住宅IP资源，IP总量超过9000万，且持续动态更新。代理IP 100%为真实住宅IP，服务稳定可靠，请求成功率高达99.9%以上，并支持超高并发访问，兼容标准的SOCKS5和HTTP(S)协议。价格实惠，流量购买后永不过期，是大数据采集、跨区域海量下载、电商运营等自动化业务的理想选择。现在充值还可享受最高8%的额外返点。
+        <a href="https://ipstar.io/?referrer=ghost">IPStar</a> – 全球优质住宅代理服务商，专为跨地区下载、网页采集及自动化任务打造。覆盖全球190+国家和地区，拥有9000万+真实住宅IP，请求成功率超过99.9%，支持HTTP(S)/SOCKS5协议。<br />
+        ✅ 动态住宅代理低至 $0.33/GB<br />
+        ✅ 静态住宅代理低至 $0.60/IP<br />
+        ✅ 流量永久有效，支持免费测试<br />
+        🎁 充值最高享8%返点，钱包预充额外再送5%<br />
+        <a href="https://ipstar.io/?referrer=ghost">立即体验 IPStar →</a>
       </td>
     </tr>
   </tbody>
@@ -215,7 +229,16 @@ ghd wait tsk_0123
           <br />
           <sub><b>(Havokdan)</b></sub></a>
         <br />
-        <sub><b>5634 words</b></sub>
+        <sub><b>6023 words</b></sub>
+      </td>
+      <td align="center" valign="top">
+        <a href="https://crowdin.com/profile/bovirus"><img alt="logo" style="width: 64px" src="https://crowdin-static.cf-downloads.crowdin.com/avatar/11607/medium/51d26f62d2e3824f7bbc08277fd1a885_default.png" />
+          <br />
+          <sub><b>ROBERTO BORIOTTI</b></sub>
+          <br />
+          <sub><b>(bovirus)</b></sub></a>
+        <br />
+        <sub><b>2905 words</b></sub>
       </td>
       <td align="center" valign="top">
         <a href="https://crowdin.com/profile/i0ntempest"><img alt="logo" style="width: 64px" src="https://crowdin-static.cf-downloads.crowdin.com/avatar/17636930/medium/f6bf4e67c7b87221f2e7e04345f8c6b2.jpeg" />
@@ -225,23 +248,23 @@ ghd wait tsk_0123
         <sub><b>2351 words</b></sub>
       </td>
       <td align="center" valign="top">
-        <a href="https://crowdin.com/profile/ReM2812"><img alt="logo" style="width: 64px" src="https://crowdin-static.cf-downloads.crowdin.com/avatar/17626502/medium/8d12a395a224c0f9d5546a8e5621186c.jpg" />
-          <br />
-          <sub><b>ReM2812</b></sub></a>
-        <br />
-        <sub><b>1010 words</b></sub>
-      </td>
-      <td align="center" valign="top">
         <a href="https://crowdin.com/profile/hoanghuy309"><img alt="logo" style="width: 64px" src="https://crowdin-static.cf-downloads.crowdin.com/avatar/16083826/medium/409c731780c82e349d5e2570c5c7191f.png" />
           <br />
           <sub><b>Huy Võ</b></sub>
           <br />
           <sub><b>(hoanghuy309)</b></sub></a>
         <br />
-        <sub><b>995 words</b></sub>
+        <sub><b>1384 words</b></sub>
       </td>
     </tr>
     <tr>
+      <td align="center" valign="top">
+        <a href="https://crowdin.com/profile/ReM2812"><img alt="logo" style="width: 64px" src="https://crowdin-static.cf-downloads.crowdin.com/avatar/17626502/medium/8d12a395a224c0f9d5546a8e5621186c.jpg" />
+          <br />
+          <sub><b>ReM2812</b></sub></a>
+        <br />
+        <sub><b>1010 words</b></sub>
+      </td>
       <td align="center" valign="top">
         <a href="https://crowdin.com/profile/ryuuDre"><img alt="logo" style="width: 64px" src="https://crowdin-static.cf-downloads.crowdin.com/avatar/18000817/medium/27dc57e2949e8cebf51ef86794abc1f3.png" />
           <br />

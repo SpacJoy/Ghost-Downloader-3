@@ -1,9 +1,8 @@
 import type {
   CommandResult,
+  MediaPatch,
   PopupState,
   PopupView,
-  TaskSummary,
-  TrackComposition,
 } from "./shared/types";
 import type {PopupCommand, PopupEvent, PopupPortMessage} from "./shared/popup-protocol";
 import {createDesktopBridge} from "./background/desktop-bridge";
@@ -13,6 +12,7 @@ import {createResourceBridge} from "./background/resource-bridge";
 import {
   IS_MEDIA_BUTTON_ENABLED_KEY,
   MIN_TAKE_SIZE_KB_KEY,
+  SHOULD_AUTO_SELECT_PORT_KEY,
   SHOULD_TAKE_DOWNLOADS_KEY,
   SHOULD_TAKE_UNKNOWN_SIZE_KEY,
   SKIP_DOMAINS_KEY,
@@ -27,23 +27,28 @@ import {
   queryTabs,
 } from "./background/chrome-helpers";
 import {onResponseStartedExtraInfoSpec, onSendHeadersExtraInfoSpec} from "./shared/browser";
-import {domainFromUrl} from "./shared/utils";
+import {toFileExtension, toHost} from "./shared/url";
 import {loadBaseIcons, updateIconForTasks} from "./background/icon-progress";
-import {enqueue, flush, pendingCount} from "./background/task-queue";
 
 const CAPTURED_REQUEST_TYPES: NonNullable<chrome.webRequest.RequestFilter["types"]> = [
-  "main_frame",
-  "sub_frame",
-  "xmlhttprequest",
-  "media",
-  "object",
-  "image",
-  "other",
+  "main_frame", "sub_frame", "xmlhttprequest", "media", "object", "image", "other",
 ];
 const RESOURCE_PUSH_COALESCE_MS = 120;
+const BYPASS_TS_KEY = "bypassTs";
+const FFMPEG_ONLINE_URL = "https://ffmpeg.bmmmd.com/";
 
 const popupPorts = new Map<chrome.runtime.Port, PopupView>();
 let resourcePushTimer: number | null = null;
+
+let shouldTakeDownloads = true;
+let isMediaButtonEnabled = true;
+let minTakeSizeKB = 0;
+let shouldTakeUnknownSize = true;
+let skipExtensions = new Set<string>();
+let skipDomains = new Set<string>();
+let isBypassKeyHeld = false;
+let hasBypassBeenPressed = false;
+const ffmpegCache: { tab: number; data: Record<string, unknown>[] } = { tab: 0, data: [] };
 
 function parseExtensions(raw: string): Set<string> {
   const result = new Set<string>();
@@ -54,19 +59,27 @@ function parseExtensions(raw: string): Set<string> {
   return result;
 }
 
+function toImageFilename(url: string): string {
+  try {
+    const segments = new URL(url).pathname.split("/").filter(Boolean).map(decodeURIComponent);
+    const basename = segments.pop() || "";
+    if (basename && /\.\w{2,5}$/.test(basename)) {
+      const parent = segments.pop();
+      return (parent ? `${parent}_${basename}` : basename).slice(0, 160);
+    }
+  } catch { /* invalid URL */ }
+  return "";
+}
+
 function hasViewPort(target: PopupView): boolean {
   for (const view of popupPorts.values()) {
-    if (view === target) {
-      return true;
-    }
+    if (view === target) { return true; }
   }
   return false;
 }
 
-function postToPort(port: chrome.runtime.Port, event: PopupEvent): void {
-  if (!popupPorts.has(port)) {
-    return;
-  }
+function sendToPort(port: chrome.runtime.Port, event: PopupEvent): void {
+  if (!popupPorts.has(port)) { return; }
   try {
     port.postMessage(event);
   } catch {
@@ -74,52 +87,24 @@ function postToPort(port: chrome.runtime.Port, event: PopupEvent): void {
   }
 }
 
-function pushToPorts(event: PopupEvent, filter?: (view: PopupView) => boolean): void {
+function sendToPorts(event: PopupEvent, targetView?: PopupView): void {
   for (const [port, view] of popupPorts) {
-    if (filter && !filter(view)) {
-      continue;
+    if (!targetView || view === targetView) {
+      sendToPort(port, event);
     }
-    postToPort(port, event);
   }
 }
 
-function withOpenWhenDone(tasks: TaskSummary[]): TaskSummary[] {
-  return tasks.map((task) => ({ ...task, shouldOpenWhenDone: openWhenDoneIds.has(task.taskId) }));
-}
-
-async function pushDesktopPatch(): Promise<void> {
-  if (popupPorts.size === 0) {
-    return;
-  }
-  const desktop = desktopBridge.buildSnapshot();
-  pushToPorts({
-    type: "state",
-    patch: {
-      connectionState: desktop.connectionState,
-      connectionMessage: desktop.connectionMessage,
-      desktopVersion: desktop.desktopVersion,
-      token: desktop.token,
-      serverUrl: desktop.serverUrl,
-      tasks: withOpenWhenDone(desktop.tasks),
-      pendingTaskCount: await pendingCount(),
-    },
-  });
-}
-
-function scheduleResourcesPush(): void {
-  if (!hasViewPort("resources") || resourcePushTimer !== null) {
-    return;
-  }
+function scheduleResourcesSend(): void {
+  if (!hasViewPort("resources") || resourcePushTimer !== null) { return; }
   resourcePushTimer = self.setTimeout(() => {
     resourcePushTimer = null;
-    void pushResourcesSlice();
+    void sendResourcesSlice();
   }, RESOURCE_PUSH_COALESCE_MS);
 }
 
-async function pushResourcesSlice(targetPort?: chrome.runtime.Port): Promise<void> {
-  if (!targetPort && !hasViewPort("resources")) {
-    return;
-  }
+async function sendResourcesSlice(targetPort?: chrome.runtime.Port): Promise<void> {
+  if (!targetPort && !hasViewPort("resources")) { return; }
   const activeTabId = await resourceBridge.currentTabId();
   const activeTab = activeTabId != null ? await findTab(activeTabId) : null;
   const event: PopupEvent = {
@@ -128,262 +113,140 @@ async function pushResourcesSlice(targetPort?: chrome.runtime.Port): Promise<voi
       tabId: activeTabId,
       ...resourceBridge.buildPopupStateData(activeTabId, activeTab),
     },
-    ...(targetPort ? { thumbnails: resourceBridge.thumbnailSnapshot() } : {}),
+    ...(targetPort ? { thumbnails: resourceBridge.thumbnails() } : {}),
   };
   if (targetPort) {
-    postToPort(targetPort, event);
-    return;
+    sendToPort(targetPort, event);
+  } else {
+    sendToPorts(event, "resources");
   }
-  pushToPorts(event, (view) => view === "resources");
 }
 
-async function pushActiveTabUpdate(preferredTabId?: number | null): Promise<void> {
-  if (popupPorts.size === 0) {
-    return;
-  }
+async function sendActiveTabUpdate(preferredTabId?: number | null): Promise<void> {
+  if (popupPorts.size === 0) { return; }
   const activeTabId = await resourceBridge.currentTabId(preferredTabId ?? null);
   const activeTab = activeTabId != null ? await findTab(activeTabId) : null;
-  pushToPorts({
+  sendToPorts({
     type: "state",
     patch: {
       tabId: activeTabId,
-      activePageDomain: domainFromUrl(activeTab?.url ?? ""),
+      activePageDomain: toHost(activeTab?.url ?? ""),
       featureStates: featureBridge.createFeatureStateMap(activeTabId),
     },
   });
 
   if (hasViewPort("resources")) {
-    pushToPorts(
-      { type: "state", patch: resourceBridge.buildPopupStateData(activeTabId, activeTab) },
-      (view) => view === "resources",
-    );
+    sendToPorts({ type: "state", patch: resourceBridge.buildPopupStateData(activeTabId, activeTab) }, "resources");
   }
   if (hasViewPort("advanced")) {
     mediaBridge.setSubscription(activeTabId, true);
-    const mediaPanelState = await mediaBridge.buildPanelState(activeTabId);
-    pushToPorts(
-      {
-        type: "state",
-        patch: {
-          mediaItems: mediaPanelState.mediaItems,
-          mediaPlaybackState: mediaPanelState.playbackState,
-        },
-      },
-      (view) => view === "advanced",
-    );
+    sendToPorts({ type: "state", patch: await mediaBridge.probe(activeTabId) }, "advanced");
   }
 }
 
-async function syncPendingBadge(count?: number): Promise<void> {
-  const total = count ?? await pendingCount();
-  void chrome.action.setBadgeText({ text: total > 0 ? String(total) : "" });
-}
-
-async function flushQueue(): Promise<void> {
-  const results = await flush(async (payload) => {
-    const result = await desktopBridge.sendRequest(payload);
-    if (result.ok && result.isDrafted && result.taskId) {
-      pendingDraftedTaskIds.add(result.taskId);
-    }
-    return result;
-  });
-  const remaining = await pendingCount();
-  await syncPendingBadge(remaining);
-  pushToPorts({ type: "state", patch: { pendingTaskCount: remaining } });
-  if (!results.some((result) => result.ok && result.isDrafted) && results.some((result) => result.ok)) {
-    void openActionPopup();
-  }
-}
-
-async function sendTaskOrEnqueue(payload: Record<string, unknown>): Promise<CommandResult> {
-  if (!desktopBridge.isReady() && (await pendingCount()) === 0) {
-    await desktopBridge.connect();
-  }
-  if (desktopBridge.isReady()) {
-    try {
-      return await desktopBridge.sendRequest(payload);
-    } catch (error) {
-      if (desktopBridge.isReady()) {
-        throw error;
-      }
-    }
-  }
-  const count = await enqueue(payload);
-  void syncPendingBadge(count);
-  pushToPorts({ type: "state", patch: { pendingTaskCount: count } });
-  desktopBridge.scheduleReconnect();
-  return { ok: true, message: chrome.i18n.getMessage("taskQueued") };
-}
-
-const openWhenDoneIds = new Set<string>();
-const pendingDraftedTaskIds = new Set<string>();
-
-function onTaskSent(result: CommandResult): void {
-  if (!result.ok) {
-    return;
-  }
-  // Drafted tasks bring up the desktop confirmation window; wait for them to appear in task_snapshot.
-  if (result.isDrafted) {
-    if (result.taskId) {
-      pendingDraftedTaskIds.add(result.taskId);
-    }
-    return;
-  }
-  void openActionPopup();
-}
-
-function onTaskSnapshotChanged(tasks: TaskSummary[]): void {
-  updateIconForTasks(tasks);
-  let hasConfirmedDraft = false;
-  for (const task of tasks) {
-    if (pendingDraftedTaskIds.delete(task.taskId)) {
-      hasConfirmedDraft = true;
-    }
-    if (task.status === "completed" && openWhenDoneIds.delete(task.taskId)) {
-      void desktopBridge.sendRequest({
-        type: "task_action",
-        taskId: task.taskId,
-        action: "open_file",
-      });
-    }
-  }
-  pushToPorts({ type: "state", patch: { tasks: withOpenWhenDone(tasks) } });
-  if (hasConfirmedDraft) {
-    void openActionPopup();
+async function sendActiveTabUpdateIfCurrent(tabId: number): Promise<void> {
+  if (popupPorts.size === 0) { return; }
+  if ((await resourceBridge.currentTabId()) === tabId) {
+    await sendActiveTabUpdate(tabId);
   }
 }
 
 const desktopBridge = createDesktopBridge({
-  onTaskSnapshotChanged,
-  onStateChanged: () => void pushDesktopPatch(),
-  onConnected: () => void flushQueue(),
-  hasPendingTasks: async () => (await pendingCount()) > 0,
+  onStateChanged: (snapshot) => {
+    updateIconForTasks(snapshot.tasks);
+    void chrome.action?.setBadgeText?.({
+      text: snapshot.pendingTaskCount > 0 ? String(snapshot.pendingTaskCount) : "",
+    });
+    sendToPorts({ type: "state", patch: snapshot });
+  },
+  onWakeRequested: () => {
+    const firstPort = popupPorts.keys().next().value;
+    if (!firstPort) { return false; }
+    sendToPort(firstPort, { type: "wake" });
+    return true;
+  },
+  onPopupRequested: () => {
+    if (popupPorts.size === 0) {
+      void openActionPopup();
+    }
+  },
 });
 const resourceBridge = createResourceBridge({
-  sendDesktopRequest: sendTaskOrEnqueue,
-  onResourcesChanged: scheduleResourcesPush,
+  sendDesktopRequest: desktopBridge.request,
+  onChanged: scheduleResourcesSend,
   onThumbnailAdded: (id, dataUrl) => {
-    pushToPorts({ type: "thumbnail", id, dataUrl }, (view) => view === "resources");
+    sendToPorts({ type: "thumbnail", id, dataUrl }, "resources");
   },
 });
 const featureBridge = createFeatureBridge();
 const mediaBridge = createMediaBridge();
 
-let shouldTakeDownloads = true;
-let isMediaButtonEnabled = true;
-let minTakeSizeKB = 0;
-let shouldTakeUnknownSize = true;
-let skipExtensions: Set<string> = new Set();
-let skipDomains: Set<string> = new Set();
-
-function toImageFilename(url: string): string {
-  try {
-    const segments = new URL(url).pathname.split("/").filter(Boolean).map(decodeURIComponent);
-    const basename = segments.pop() || "";
-    if (basename && /\.\w{2,5}$/.test(basename)) {
-      const parent = segments.pop();
-      const name = parent ? `${parent}_${basename}` : basename;
-      return name.slice(0, 160);
-    }
-  } catch { /* invalid URL */ }
-  return "";
-}
-
-async function injectMediaButton(tabId: number) {
-  if (!isMediaButtonEnabled) {
-    return;
-  }
+async function injectMediaButton(tabId: number): Promise<void> {
+  if (!isMediaButtonEnabled) { return; }
   const tab = await findTab(tabId);
-  if (!tab?.url || !/^https?:/i.test(tab.url)) {
-    return;
-  }
-
+  if (!tab?.url || !/^https?:/i.test(tab.url)) { return; }
   try {
     await chrome.scripting.executeScript({
       files: ["page-media-overlay.js"],
       injectImmediately: false,
       target: { tabId, allFrames: true },
     });
-  } catch {
-    // chrome:// and similar reject injection.
-  }
+  } catch { /* chrome:// and similar reject injection */ }
 }
 
-async function setMediaButtonEnabled(enabled: boolean) {
-  isMediaButtonEnabled = enabled;
-  await chrome.storage.local.set({ [IS_MEDIA_BUTTON_ENABLED_KEY]: enabled });
+async function setMediaButtonEnabled(isEnabled: boolean): Promise<void> {
+  isMediaButtonEnabled = isEnabled;
+  await chrome.storage.local.set({ [IS_MEDIA_BUTTON_ENABLED_KEY]: isEnabled });
 
-  const tabs = await queryTabs({});
-  for (const tab of tabs) {
-    if (!tab.id || !tab.url || !/^https?:/i.test(tab.url)) {
-      continue;
-    }
-    chrome.tabs.sendMessage(tab.id, {
-      type: "media_button_set_enabled",
-      enabled,
-    }, () => {
+  for (const tab of await queryTabs({})) {
+    if (!tab.id || !tab.url || !/^https?:/i.test(tab.url)) { continue; }
+    chrome.tabs.sendMessage(tab.id, { type: "media_button_set_enabled", enabled: isEnabled }, () => {
       const lastError = chrome.runtime.lastError;
-      if (enabled && lastError && tab.id) {
+      if (isEnabled && lastError && tab.id) {
         void injectMediaButton(tab.id);
       }
     });
   }
 }
 
-async function buildPopupState(options: {
-  preferredTabId?: number | null;
-  currentView?: PopupView;
-} = {}): Promise<PopupState> {
-  const activeTabId = await resourceBridge.currentTabId(options.preferredTabId ?? null);
+async function loadPopupState(currentView: PopupView = "tasks"): Promise<PopupState> {
+  const activeTabId = await resourceBridge.currentTabId();
   const activeTab = activeTabId != null ? await findTab(activeTabId) : null;
-  const desktopState = desktopBridge.buildSnapshot();
-  const resourceState = resourceBridge.buildPopupStateData(activeTabId, activeTab);
-  const mediaPanelState = await mediaBridge.buildPanelState(
-    options.currentView === "advanced" ? activeTabId : null,
-  );
+  const mediaPanelState = await mediaBridge.probe(currentView === "advanced" ? activeTabId : null);
 
   return {
-    connectionState: desktopState.connectionState,
-    connectionMessage: desktopState.connectionMessage,
-    desktopVersion: desktopState.desktopVersion,
-    token: desktopState.token,
-    serverUrl: desktopState.serverUrl,
+    ...desktopBridge.buildSnapshot(),
     shouldTakeDownloads,
     isMediaButtonEnabled,
-    tasks: withOpenWhenDone(desktopState.tasks),
     tabId: activeTabId,
     featureStates: featureBridge.createFeatureStateMap(activeTabId),
-    mediaItems: mediaPanelState.mediaItems,
-    mediaPlaybackState: mediaPanelState.playbackState,
-    pendingTaskCount: await pendingCount(),
-    ...resourceState,
+    ...mediaPanelState,
+    ...resourceBridge.buildPopupStateData(activeTabId, activeTab),
   };
 }
 
 async function onPopupViewChanged(port: chrome.runtime.Port, view: PopupView): Promise<void> {
   await ready;
-  if (!popupPorts.has(port)) {
-    return;
-  }
+  if (!popupPorts.has(port)) { return; }
   const prevView = popupPorts.get(port);
+  if (prevView === view) { return; }
   popupPorts.set(port, view);
 
   if (view === "resources") {
-    await pushResourcesSlice(port);
+    await sendResourcesSlice(port);
   }
-
   if (view === "advanced") {
     const activeTabId = await resourceBridge.currentTabId();
+    if (popupPorts.get(port) !== "advanced") { return; }
     mediaBridge.setSubscription(activeTabId, true);
-    const mediaPanelState = await mediaBridge.buildPanelState(activeTabId);
+    const mediaPanelState = await mediaBridge.probe(activeTabId);
     if (popupPorts.get(port) === "advanced") {
-      postToPort(port, {
+      sendToPort(port, {
         type: "state",
         patch: {
           tabId: activeTabId,
           featureStates: featureBridge.createFeatureStateMap(activeTabId),
-          mediaItems: mediaPanelState.mediaItems,
-          mediaPlaybackState: mediaPanelState.playbackState,
+          ...mediaPanelState,
         },
       });
     }
@@ -392,7 +255,7 @@ async function onPopupViewChanged(port: chrome.runtime.Port, view: PopupView): P
   }
 }
 
-async function setupBackground() {
+async function startBackground(): Promise<void> {
   const localState = await loadLocalState<{
     [SHOULD_TAKE_DOWNLOADS_KEY]: boolean;
     [IS_MEDIA_BUTTON_ENABLED_KEY]: boolean;
@@ -416,21 +279,11 @@ async function setupBackground() {
   skipExtensions = parseExtensions(String(localState[SKIP_EXTENSIONS_KEY] ?? ""));
   skipDomains = new Set(localState[SKIP_DOMAINS_KEY] ?? []);
 
-  try {
-    const selfInfo = await chrome.management.getSelf();
-    desktopBridge.setInstallType(selfInfo.installType);
-  } catch {
-    desktopBridge.setInstallType("normal");
-  }
-
   await loadBaseIcons();
-  await desktopBridge.loadPersistentState();
-  await resourceBridge.loadPersistentState();
+  await desktopBridge.load();
+  await resourceBridge.load();
   await featureBridge.loadPersistentState();
-
-  const pending = await pendingCount();
-  void syncPendingBadge(pending);
-  void desktopBridge.connect(false, pending > 0);
+  void desktopBridge.open();
 }
 
 if (chrome.contextMenus) {
@@ -452,22 +305,25 @@ if (chrome.contextMenus) {
       await ready;
       const url = info.linkUrl || info.srcUrl;
       if (!url) { return; }
-      const draft = info.menuItemId === "gd-save-as";
-      const headers = resourceBridge.headersForUrl(url, info.pageUrl ?? "");
-      const result = await sendTaskOrEnqueue({
+      await desktopBridge.request({
         type: "create_task",
         source: "download",
-        draft,
+        draft: info.menuItemId === "gd-save-as",
         title: "",
-        payload: { url, headers, filename: "", size: 0, supportsRange: false },
+        payload: {
+          url,
+          headers: resourceBridge.headersByUrl(url, info.pageUrl ?? ""),
+          filename: "",
+          size: 0,
+          supportsRange: false,
+        },
       });
-      onTaskSent(result);
     })().catch(() => {});
   });
 }
 
-chrome.alarms.onAlarm.addListener((alarm) => {
-  void ready.then(() => desktopBridge.onReconnectAlarm(alarm));
+chrome.alarms?.onAlarm?.addListener((alarm) => {
+  void ready.then(() => desktopBridge.onAlarm(alarm));
 });
 
 chrome.runtime.onConnect.addListener((port) => {
@@ -475,23 +331,20 @@ chrome.runtime.onConnect.addListener((port) => {
     port.postMessage("HeartBeat");
     return;
   }
-  if (port.name !== "popup") {
-    return;
-  }
+  if (port.name !== "popup") { return; }
 
   popupPorts.set(port, "tasks");
 
   port.onMessage.addListener((message: PopupPortMessage) => {
-    if (message?.type !== "set_view") {
-      return;
+    if (message?.type === "set_view") {
+      void onPopupViewChanged(port, message.view);
     }
-    void onPopupViewChanged(port, message.view);
   });
 
   port.onDisconnect.addListener(() => {
-    const wasAdvanced = popupPorts.get(port) === "advanced";
+    const prevView = popupPorts.get(port);
     popupPorts.delete(port);
-    if (wasAdvanced && !hasViewPort("advanced")) {
+    if (prevView === "advanced" && !hasViewPort("advanced")) {
       mediaBridge.setSubscription(null, false);
     }
     if (popupPorts.size === 0) {
@@ -499,31 +352,37 @@ chrome.runtime.onConnect.addListener((port) => {
         clearTimeout(resourcePushTimer);
         resourcePushTimer = null;
       }
-      void resourceBridge.releaseAllMediaAccess();
+      void resourceBridge.closeMediaAccess();
     }
   });
 
   void (async () => {
     await ready;
-    if (!popupPorts.has(port)) {
-      return;
+    const requestedView = popupPorts.get(port);
+    if (!requestedView) { return; }
+    const state = await loadPopupState(requestedView);
+    const liveView = popupPorts.get(port);
+    if (!liveView) { return; }
+    let patch: Partial<PopupState> = state;
+    if (liveView === "advanced" && requestedView !== "advanced") {
+      const { mediaItems: _items, mediaPlaybackState: _playback, ...withoutMedia } = state;
+      patch = withoutMedia;
     }
-    void desktopBridge.connect();
-    const initialView = popupPorts.get(port) ?? "tasks";
-    const state = await buildPopupState({ currentView: initialView });
-    postToPort(port, {
+    sendToPort(port, {
       type: "state",
-      patch: state,
-      thumbnails: resourceBridge.thumbnailSnapshot(),
+      patch,
+      thumbnails: resourceBridge.thumbnails(),
     });
+    void desktopBridge.open();
   })();
 });
 
 chrome.storage.onChanged.addListener((changes, areaName) => {
-  if (areaName !== "local") {
-    return;
+  if (areaName !== "local") { return; }
+  if (changes[SHOULD_AUTO_SELECT_PORT_KEY]) {
+    const shouldAutoSelect = Boolean(changes[SHOULD_AUTO_SELECT_PORT_KEY].newValue ?? true);
+    void ready.then(() => desktopBridge.setAutoSelectPort(shouldAutoSelect));
   }
-  desktopBridge.onLocalStorageChanged(changes);
 
   const settingsPatch: Partial<PopupState> = {};
   if (changes[SHOULD_TAKE_DOWNLOADS_KEY]) {
@@ -535,7 +394,7 @@ chrome.storage.onChanged.addListener((changes, areaName) => {
     settingsPatch.isMediaButtonEnabled = isMediaButtonEnabled;
   }
   if (Object.keys(settingsPatch).length > 0) {
-    pushToPorts({ type: "state", patch: settingsPatch });
+    sendToPorts({ type: "state", patch: settingsPatch });
   }
 
   if (changes[MIN_TAKE_SIZE_KB_KEY]) {
@@ -556,59 +415,45 @@ chrome.tabs.onActivated.addListener((activeInfo) => {
   void ready.then(async () => {
     const tab = await findTab(activeInfo.tabId);
     const tabUrl = tab?.url || tab?.pendingUrl || "";
-    if (tabUrl && /^chrome-extension:|^moz-extension:/i.test(tabUrl)) {
-      return;
-    }
+    if (tabUrl && /^chrome-extension:|^moz-extension:/i.test(tabUrl)) { return; }
     await resourceBridge.setLastActiveTab(activeInfo.tabId);
-    await pushActiveTabUpdate(activeInfo.tabId);
+    await sendActiveTabUpdate(activeInfo.tabId);
   });
 });
 
 chrome.windows?.onFocusChanged?.addListener((windowId) => {
-  if (windowId === chrome.windows.WINDOW_ID_NONE) {
-    return;
-  }
+  if (windowId === chrome.windows.WINDOW_ID_NONE) { return; }
   void ready.then(async () => {
     const tabId = await resourceBridge.refreshActiveTabFromBrowser();
     if (tabId != null) {
-      await pushActiveTabUpdate(tabId);
+      await sendActiveTabUpdate(tabId);
     }
   });
 });
 
 chrome.tabs.onUpdated.addListener((tabId, changeInfo) => {
-  if ((!changeInfo.url && !changeInfo.title) || popupPorts.size === 0) {
-    return;
-  }
-  void ready.then(async () => {
-    const activeTabId = await resourceBridge.currentTabId();
-    if (activeTabId === tabId) {
-      await pushActiveTabUpdate(tabId);
-    }
-  });
+  if ((!changeInfo.url && !changeInfo.title) || popupPorts.size === 0) { return; }
+  void ready.then(() => sendActiveTabUpdateIfCurrent(tabId));
 });
 
 chrome.tabs.onRemoved.addListener((tabId) => {
   void ready.then(async () => {
-    resourceBridge.onTabRemoved(tabId);
-    mediaBridge.onTabRemoved(tabId);
+    resourceBridge.clear(tabId, true);
+    mediaBridge.clear(tabId);
     featureBridge.onTabRemoved(tabId);
-    await pushActiveTabUpdate();
+    await sendActiveTabUpdate();
   });
 });
 
 chrome.webNavigation.onCommitted.addListener((details) => {
   void ready.then(async () => {
-    resourceBridge.onNavigationCommitted(details);
+    if (details.frameId === 0) {
+      if (details.tabId > 0) { resourceBridge.clear(details.tabId); }
+      mediaBridge.clear(details.tabId);
+    }
     featureBridge.onNavigationCommitted(details);
     if (details.frameId === 0) {
-      mediaBridge.onNavigationCommitted(details.tabId);
-      if (popupPorts.size > 0) {
-        const activeTabId = await resourceBridge.currentTabId();
-        if (activeTabId === details.tabId) {
-          await pushActiveTabUpdate(details.tabId);
-        }
-      }
+      await sendActiveTabUpdateIfCurrent(details.tabId);
     }
   });
 });
@@ -624,12 +469,7 @@ chrome.webNavigation.onCompleted.addListener((details) => {
     }, 500);
   }
   if (details.frameId === 0 && hasViewPort("advanced")) {
-    void ready.then(async () => {
-      const activeTabId = await resourceBridge.currentTabId();
-      if (activeTabId === details.tabId) {
-        await pushActiveTabUpdate(details.tabId);
-      }
-    });
+    void ready.then(() => sendActiveTabUpdateIfCurrent(details.tabId));
   }
 });
 
@@ -637,7 +477,7 @@ chrome.webRequest.onSendHeaders.addListener(
   (details) => {
     // Preflight and liveness probes share the media URL without carrying playback bytes or Range headers.
     if (details.method === "OPTIONS" || details.method === "HEAD") { return; }
-    resourceBridge.onRequestHeaders(details);
+    void ready.then(() => resourceBridge.onRequestHeaders(details));
   },
   { urls: ["<all_urls>"], types: CAPTURED_REQUEST_TYPES },
   onSendHeadersExtraInfoSpec(),
@@ -646,7 +486,7 @@ chrome.webRequest.onSendHeaders.addListener(
 chrome.webRequest.onBeforeRedirect.addListener(
   (details) => {
     if (details.method === "OPTIONS" || details.method === "HEAD") { return; }
-    resourceBridge.onRedirected(details);
+    void ready.then(() => resourceBridge.onRedirected(details));
   },
   { urls: ["<all_urls>"] },
 );
@@ -654,22 +494,15 @@ chrome.webRequest.onBeforeRedirect.addListener(
 chrome.webRequest.onResponseStarted.addListener(
   (details) => {
     if (details.method === "OPTIONS" || details.method === "HEAD") { return; }
-    void resourceBridge.captureNetworkResource(details);
+    void ready.then(() => resourceBridge.onResponseStarted(details));
   },
   { urls: ["<all_urls>"], types: CAPTURED_REQUEST_TYPES },
   onResponseStartedExtraInfoSpec(),
 );
 
-let isBypassKeyHeld = false;
-let hasBypassBeenPressed = false;
-const BYPASS_TS_KEY = "bypassTs";
-
-const FFMPEG_ONLINE_URL = "https://ffmpeg.bmmmd.com/";
-const ffmpegCache: { tab: number; data: Record<string, unknown>[] } = { tab: 0, data: [] };
-
 async function shouldBypassDownload(): Promise<boolean> {
-  if (isBypassKeyHeld) return true;
-  if (hasBypassBeenPressed) return false;
+  if (isBypassKeyHeld) { return true; }
+  if (hasBypassBeenPressed) { return false; }
   try {
     const result = await chrome.storage.session.get(BYPASS_TS_KEY);
     return typeof result[BYPASS_TS_KEY] === "number" && Date.now() - result[BYPASS_TS_KEY] < 2000;
@@ -681,28 +514,23 @@ async function shouldBypassDownload(): Promise<boolean> {
 async function takeBrowserDownload(
   downloadItem: chrome.downloads.DownloadItem,
   suggest?: () => void,
-) {
+): Promise<void> {
   let isCancelled = false;
   try {
-    if (await shouldBypassDownload()) {
-      return;
-    }
+    if (await shouldBypassDownload()) { return; }
 
     const finalUrl = downloadItem.finalUrl || downloadItem.url;
     await ready;
-
-    if (!shouldTakeDownloads || !/^https?:/i.test(finalUrl)) {
-      return;
-    }
+    if (!shouldTakeDownloads || !/^https?:/i.test(finalUrl)) { return; }
 
     if (skipDomains.size > 0 && downloadItem.referrer) {
-      const referrerDomain = domainFromUrl(downloadItem.referrer);
+      const referrerDomain = toHost(downloadItem.referrer);
       if (referrerDomain && skipDomains.has(referrerDomain)) { return; }
     }
 
     if (skipExtensions.size > 0) {
       const filename = downloadItem.filename || new URL(finalUrl).pathname.split("/").pop() || "";
-      const ext = filename.includes(".") ? filename.split(".").pop()!.toLowerCase() : "";
+      const ext = toFileExtension(filename);
       if (ext && skipExtensions.has(ext)) { return; }
     }
 
@@ -716,205 +544,178 @@ async function takeBrowserDownload(
       await cancelDownload(downloadItem.id);
       isCancelled = true;
       await eraseDownloadFromHistory(downloadItem.id);
-    } catch {
-      // Cleanup failed but the browser will still finish the download as fallback.
-    }
+    } catch { /* Browser finishes the download as fallback if cancel fails */ }
   } finally {
-    if (!isCancelled) {
-      suggest?.();
-    }
+    if (!isCancelled) { suggest?.(); }
   }
 
-  const result = await resourceBridge.routeBrowserDownload(downloadItem);
-  if (result) {
-    onTaskSent(result);
-  }
+  await resourceBridge.routeBrowserDownload(downloadItem);
 }
 
-function sendReply(sendResponse: (response?: unknown) => void, response: Promise<unknown>) {
-  void response.then(sendResponse);
+function sendReply(sendResponse: (response?: unknown) => void, response: Promise<unknown>): true {
+  void response.then(sendResponse, (error) => {
+    sendResponse({ ok: false, message: error instanceof Error ? error.message : String(error) });
+  });
   return true;
 }
 
 if (chrome.downloads?.onDeterminingFilename?.addListener) {
   chrome.downloads.onDeterminingFilename.addListener((downloadItem, suggest) => {
+    if (downloadItem.byExtensionId) {
+      // Work around Chromium crbug 40706258: plain suggest() sends ("", kNone) and
+      // overwrites creator_suggested_filename_ because kNone != kUniquify. An invalid
+      // relative path with "uniquify" clears filename while skipping the overwrite.
+      // See docs/adr/0042-keep-determining-filename-with-invalid-uniquify-bypass.md.
+      suggest({ filename: "..", conflictAction: "uniquify" });
+      return;
+    }
     void takeBrowserDownload(downloadItem, suggest);
     return true;
   });
 } else if (chrome.downloads?.onCreated?.addListener) {
   chrome.downloads.onCreated.addListener((downloadItem) => {
+    if (downloadItem.byExtensionId) { return; }
     void takeBrowserDownload(downloadItem);
   });
 }
 
-// Exhaustive dispatcher for one-shot popup commands (shared/popup-protocol.ts).
-// State mutations push incremental updates over the popup Port.
 async function runPopupCommand(command: PopupCommand): Promise<CommandResult> {
   await ready;
   switch (command.type) {
-    case "popup_set_token": {
-      await desktopBridge.setToken(command.token.trim());
-      const snapshot = desktopBridge.buildSnapshot();
-      return {
-        ok: true,
-        message: snapshot.connectionState === "connected"
-          ? chrome.i18n.getMessage("pairingTokenSaved")
-          : snapshot.connectionMessage,
-      };
-    }
-    case "popup_set_server_url": {
-      await desktopBridge.setServerUrl(command.serverUrl);
-      const snapshot = desktopBridge.buildSnapshot();
-      return {
-        ok: true,
-        message: snapshot.connectionState === "connected"
-          ? chrome.i18n.getMessage("serverUrlSaved")
-          : snapshot.connectionMessage,
-      };
-    }
-    case "popup_refresh_connection": {
-      await desktopBridge.connect(true);
-      const snapshot = desktopBridge.buildSnapshot();
-      return { ok: true, message: snapshot.connectionMessage };
-    }
+    case "popup_set_token":
+      return desktopBridge.setToken(command.token);
+    case "popup_set_server_url":
+      return desktopBridge.setServerUrl(command.serverUrl);
+    case "popup_refresh_connection":
+      return desktopBridge.refresh();
     case "popup_set_take_downloads":
       shouldTakeDownloads = command.enabled;
       await chrome.storage.local.set({ [SHOULD_TAKE_DOWNLOADS_KEY]: shouldTakeDownloads });
-      pushToPorts({ type: "state", patch: { shouldTakeDownloads } });
+      sendToPorts({ type: "state", patch: { shouldTakeDownloads } });
       return { ok: true };
     case "popup_set_media_button":
       await setMediaButtonEnabled(command.enabled);
-      pushToPorts({ type: "state", patch: { isMediaButtonEnabled } });
+      sendToPorts({ type: "state", patch: { isMediaButtonEnabled } });
       return { ok: true };
     case "popup_set_media_index": {
-      mediaBridge.setMediaIndex(command.tabId, command.index);
-      const mediaPanelState = await mediaBridge.buildPanelState(command.tabId);
-      pushToPorts(
-        {
-          type: "state",
-          patch: {
-            mediaItems: mediaPanelState.mediaItems,
-            mediaPlaybackState: mediaPanelState.playbackState,
-          },
-        },
-        (view) => view === "advanced",
-      );
-      return { ok: true, playbackState: mediaPanelState.playbackState };
+      mediaBridge.setIndex(command.tabId, command.index);
+      const panel = await mediaBridge.probe(command.tabId);
+      sendToPorts({ type: "state", patch: panel }, "advanced");
+      return { ok: true, playbackState: panel.mediaPlaybackState };
     }
     case "popup_request_pairing":
-      void desktopBridge.requestPairing();
+      void desktopBridge.requestPair();
       return { ok: true, message: chrome.i18n.getMessage("confirmPairing") };
-    case "popup_task_action":
-      if (command.action === "open_when_done") {
-        if (openWhenDoneIds.has(command.taskId)) {
-          openWhenDoneIds.delete(command.taskId);
-        } else {
-          openWhenDoneIds.add(command.taskId);
+    case "popup_task_action": {
+      const { action, taskIds } = command;
+      if (action === "open_when_done") {
+        for (const taskId of taskIds) {
+          desktopBridge.toggleOpenWhenDone(taskId);
         }
-        pushToPorts({
-          type: "state",
-          patch: { tasks: withOpenWhenDone(desktopBridge.buildSnapshot().tasks) },
-        });
         return { ok: true };
       }
-      try {
-        return await desktopBridge.sendRequest({
-          type: "task_action",
-          taskId: command.taskId,
-          action: command.action,
-        });
-      } catch (error) {
-        return { ok: false, message: error instanceof Error ? error.message : chrome.i18n.getMessage("errorTaskActionFailed") };
+      if (taskIds.length === 0) { return { ok: true }; }
+      const results = await Promise.all(
+        taskIds.map((taskId) => desktopBridge.request({ type: "task_action", taskId, action })),
+      );
+      const failedCount = results.filter((r) => !r.ok).length;
+      if (failedCount > 0) {
+        return {
+          ok: false,
+          message: action === "remove"
+            ? chrome.i18n.getMessage("errorRemoveTasksFailed", [String(failedCount)])
+            : (results.find((r) => !r.ok)?.message || chrome.i18n.getMessage("errorTaskActionFailed")),
+        };
       }
-    case "popup_send_resource":
-      return resourceBridge.sendResource(command.resourceId, command.variantUrl);
-    case "popup_merge_resources":
-      return resourceBridge.mergeResources(command.resourceIds);
-    case "popup_remove_resources":
-      resourceBridge.removeResources(command.resourceIds);
       return { ok: true };
-    case "popup_probe_manifest":
-      return resourceBridge.probeManifest(command.resourceId);
-    case "popup_media_access": {
-      const ok = await resourceBridge.setMediaAccess(command.resourceId, command.enabled);
+    }
+    case "popup_send_resources":
+      return resourceBridge.send(command.ids, {
+        mode: command.mode,
+        variantUrl: command.variantUrl,
+      });
+    case "popup_remove_resources": {
+      const activeTabId = await resourceBridge.currentTabId();
+      const count = resourceBridge.remove({
+        ids: command.ids,
+        scope: command.scope,
+        activeTabId,
+        isSentOnly: command.isSentOnly,
+      });
+      return { ok: true, message: chrome.i18n.getMessage("resourcesRemoved", [String(count)]) };
+    }
+    case "popup_probe_resource":
+      return resourceBridge.probe(command.id, command.patch);
+    case "popup_open_media": {
+      const ok = await resourceBridge.openMediaAccess(command.ids);
       return ok ? { ok: true } : { ok: false, message: chrome.i18n.getMessage("errorResourceNotFound") };
     }
-    case "popup_save_probe_result":
-      return resourceBridge.saveProbeResult(command.resourceId, command.patch, command.error);
+    case "popup_close_media":
+      await resourceBridge.closeMediaAccess(command.ids);
+      return { ok: true };
     case "popup_toggle_feature":
       try {
         const infoMessage = await featureBridge.toggleFeature(command.feature, command.tabId);
-        pushToPorts({
-          type: "state",
-          patch: { featureStates: featureBridge.createFeatureStateMap(command.tabId) },
-        });
+        sendToPorts({ type: "state", patch: { featureStates: featureBridge.createFeatureStateMap(command.tabId) } });
         return { ok: true, message: infoMessage };
       } catch (error) {
         return { ok: false, message: error instanceof Error ? error.message : chrome.i18n.getMessage("errorFeatureToggleFailed") };
       }
     case "popup_media_action":
       try {
-        const playbackState = await mediaBridge.runAction(command.action, command.value);
-        pushToPorts(
-          { type: "state", patch: { mediaPlaybackState: playbackState } },
-          (view) => view === "advanced",
-        );
+        const playbackState = await mediaBridge.run(command.action, command.value);
+        sendToPorts({ type: "state", patch: { mediaPlaybackState: playbackState } }, "advanced");
         return { ok: true, message: "", playbackState };
       } catch (error) {
         return { ok: false, message: error instanceof Error ? error.message : chrome.i18n.getMessage("errorMediaActionFailed") };
       }
     case "popup_send_images": {
-      let count = 0;
       for (const image of command.images) {
         const filename = toImageFilename(image.src);
-        await sendTaskOrEnqueue({
+        await desktopBridge.request({
           type: "create_task",
           source: "download",
           title: filename || image.alt.trim(),
           payload: {
             url: image.src,
-            headers: resourceBridge.headersForUrl(image.src, command.pageUrl),
+            headers: resourceBridge.headersByUrl(image.src, command.pageUrl),
             filename,
             size: 0,
             supportsRange: false,
           },
         });
-        count += 1;
       }
-      return { ok: true, message: chrome.i18n.getMessage("imagesProcessed", [String(count)]) };
+      return { ok: true, message: chrome.i18n.getMessage("imagesProcessed", [String(command.images.length)]) };
     }
     default:
-      return unknownPopupCommand(command);
+      return toUnknownCommandResult(command);
   }
 }
 
-// Reached only by a popup_ message whose type is not a known command. The `never` parameter
-// makes the switch above exhaustive at compile time; at runtime it returns a structured
-// error instead of throwing, so the caller still gets a response.
-function unknownPopupCommand(command: never): CommandResult {
+function toUnknownCommandResult(command: never): CommandResult {
   return { ok: false, message: chrome.i18n.getMessage("errorUnknownCommand", [String((command as { type?: string }).type ?? "")]) };
 }
 
 chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
-  if (!message || typeof message !== "object") {
-    return;
-  }
+  if (!message || typeof message !== "object") { return; }
 
   if (message.Message === "addMedia" && typeof message.url === "string") {
-    void resourceBridge.capturePageResource(sender, {
+    void ready.then(() => resourceBridge.addFromPage(sender, {
       url: message.url,
       href: message.href,
       mime: message.mime,
       ext: message.extraExt,
       requestHeaders: message.requestHeaders,
-    });
+    }));
     sendResponse("ok");
     return true;
   }
 
   if (message.Message === "popupAddKey" && typeof message.data === "string") {
     const tabId = sender.tab?.id;
-    if (tabId) { resourceBridge.addKey(tabId, message.data); }
+    if (tabId) {
+      void ready.then(() => resourceBridge.addKey(tabId, message.data));
+    }
     return;
   }
 
@@ -940,22 +741,14 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     return true;
   }
 
-  if (typeof message.type !== "string") {
-    return;
-  }
+  if (typeof message.type !== "string") { return; }
 
   if (message.type === "bridge_page_command") {
-    void featureBridge.onBridgeScriptCommand(message.payload, sender).then(async () => {
+    void ready.then(() => featureBridge.onBridgeScriptCommand(message.payload, sender)).then(async () => {
       const tabId = sender.tab?.id;
-      if (!tabId || popupPorts.size === 0) {
-        return;
-      }
-      const activeTabId = await resourceBridge.currentTabId();
-      if (activeTabId === tabId) {
-        pushToPorts({
-          type: "state",
-          patch: { featureStates: featureBridge.createFeatureStateMap(tabId) },
-        });
+      if (!tabId || popupPorts.size === 0) { return; }
+      if ((await resourceBridge.currentTabId()) === tabId) {
+        sendToPorts({ type: "state", patch: { featureStates: featureBridge.createFeatureStateMap(tabId) } });
       }
     });
     sendResponse({ ok: true });
@@ -963,59 +756,28 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   }
 
   if (message.type === "page_download_media") {
-    return sendReply(sendResponse, ready.then(async () => {
-      const result = await resourceBridge.downloadPageMedia(sender, {
-        selection: message.selection,
-        href: String(message.href ?? ""),
-        title: String(message.title ?? ""),
-        mediaLabel: typeof message.mediaLabel === "string" ? message.mediaLabel : undefined,
-      });
-      onTaskSent(result);
-      return result;
-    }));
+    return sendReply(sendResponse, ready.then(() => resourceBridge.sendPageMedia(sender, {
+      selection: message.selection,
+      href: String(message.href ?? ""),
+      title: String(message.title ?? ""),
+      mediaLabel: typeof message.mediaLabel === "string" ? message.mediaLabel : undefined,
+    })));
   }
 
-  if (message.type === "media_metadata" && (Array.isArray(message.tracks) || Array.isArray(message.partUrls))) {
-    const sessionId = message.sessionId ? `${sender.frameId ?? 0}:${message.sessionId}` : undefined;
-    const trackComposition: TrackComposition | undefined =
-      message.trackComposition === "video_only"
-      || message.trackComposition === "audio_only"
-      || message.trackComposition === "muxed"
-        ? message.trackComposition
-        : undefined;
-    void ready.then(() => {
-      resourceBridge.enrich(Array.isArray(message.tracks) ? message.tracks : [], {
-        mime: message.mime,
-        trackComposition,
-        duration: message.duration,
-        videoWidth: message.videoWidth,
-        videoHeight: message.videoHeight,
-        isLive: message.isLive,
-        thumbnailDataUrl: message.thumbnailDataUrl,
-        sessionId,
-        mediaLabel: typeof message.mediaLabel === "string" ? message.mediaLabel : undefined,
-        isStreamPart: message.isStreamPart,
-        variants: message.variants,
-        partUrls: message.partUrls,
-        tabId: sender.tab?.id,
-      });
-    });
+  if (message.type === "media_metadata" && message.patch && typeof message.patch === "object") {
+    const rawPatch = message.patch as MediaPatch;
+    const patch: MediaPatch = rawPatch.sessionId
+      ? { ...rawPatch, sessionId: `${sender.frameId ?? 0}:${rawPatch.sessionId}` }
+      : rawPatch;
+    const tracks = Array.isArray(message.tracks) ? message.tracks : [];
+    void ready.then(() => resourceBridge.update(sender.tab?.id, tracks, patch));
     return;
   }
 
   if (message.type === "media_playback_event" && sender.tab?.id) {
     const panel = mediaBridge.onPlaybackEvent(sender.tab.id, message);
     if (panel) {
-      pushToPorts(
-        {
-          type: "state",
-          patch: {
-            mediaItems: panel.mediaItems,
-            mediaPlaybackState: panel.playbackState,
-          },
-        },
-        (view) => view === "advanced",
-      );
+      sendToPorts({ type: "state", patch: panel }, "advanced");
     }
     return;
   }
@@ -1023,7 +785,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   if (message.type === "request_tab_video_resources") {
     const tabId = sender.tab?.id;
     return sendReply(sendResponse, ready.then(() => ({
-      urls: tabId ? resourceBridge.videoResourcesByTab(tabId) : [],
+      urls: tabId ? resourceBridge.videoUrlsByTab(tabId) : [],
     })));
   }
 
@@ -1041,10 +803,8 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   }
 
   // popup_ commands are privileged (set token / server URL / merge resources). A page can
-  // forward arbitrary runtime messages through cat-catch's content script, so the sender —
-  // not just the type prefix — is the guard: only the extension's own popup (a
-  // chrome-extension:// page, never a tab) may reach the dispatcher. That lets the cast trust
-  // the payload, since the popup is the sole, typed caller.
+  // forward arbitrary runtime messages through cat-catch's content script, so guard by sender
+  // URL: only the extension's own popup page may reach the dispatcher.
   if (message.type.startsWith("popup_")) {
     if (!sender.url?.startsWith("chrome-extension://") && !sender.url?.startsWith("moz-extension://")) { return; }
     return sendReply(sendResponse, runPopupCommand(message as PopupCommand));
@@ -1052,7 +812,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
 });
 
 chrome.runtime.onSuspend.addListener(() => {
-  void resourceBridge.flushState();
+  void resourceBridge.flush();
 });
 
-const ready = setupBackground();
+const ready = startBackground();

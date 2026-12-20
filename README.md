@@ -11,6 +11,15 @@
   <tbody>
     <tr>
       <td align="center" valign="middle" width="346">
+        <a href="https://timidata.com/?utm_source=xiaoyouchr&amp;utm_medium=referral&amp;utm_campaign=xiaoyouchr"><img width="320" alt="TimiData AD" src=".github/assets/ad/TimiData.webp" /></a>
+      </td>
+      <td valign="middle">
+        <a href="https://timidata.com/?utm_source=xiaoyouchr&amp;utm_medium=referral&amp;utm_campaign=xiaoyouchr">TimiData</a> – Reliable Global Residential Proxies<br />
+        Access global residential IPs for cross-region downloads, web scraping, and automation. Enjoy non-expiring traffic, flexible rotating and sticky sessions, precise location targeting, and HTTP/SOCKS5 support. Residential proxies start at just $0.2/GB, with flexible plans to suit different workloads. Start your free trial today!
+      </td>
+    </tr>
+    <tr>
+      <td align="center" valign="middle" width="346">
         <a href="https://www.swiftproxy.net/?ref=GhostDownloader"><img width="320" alt="Swiftproxy AD" src=".github/assets/ad/Swiftproxy.webp" /></a>
       </td>
       <td valign="middle">
@@ -23,7 +32,12 @@
         <a href="https://ipstar.io/?referrer=ghost"><img width="320" alt="IPStar AD" src=".github/assets/ad/IPStar.webp" /></a>
       </td>
       <td valign="middle">
-        <a href="https://ipstar.io/?referrer=ghost">IPStar</a> is a professional provider of global residential IP proxy solutions. We own legally sourced, clean residential IP resources across more than 190 countries and regions worldwide, with a total pool of over 90 million IPs that is continuously updated. Our proxy IPs are 100% genuine residential IPs, delivering stable and reliable service with a request success rate above 99.9%, and supporting ultra-high concurrency. We are compatible with standard SOCKS5 and HTTP(S) protocols. With affordable pricing and traffic that never expires after purchase, IPStar is the ideal choice for big data scraping, large-scale cross-region downloading, e-commerce operations, and other automation tasks. Recharge now to enjoy an extra bonus of up to 8%.
+        <a href="https://ipstar.io/?referrer=ghost">IPStar</a> – Global residential proxies for seamless downloads, web scraping, and automation. Access 90M+ genuine residential IPs across 190+ countries with 99.9%+ success rates and HTTP(S)/SOCKS5 support.<br />
+        ✅ Rotating Residential Proxies from $0.33/GB<br />
+        ✅ Static Residential Proxies from $0.60/IP<br />
+        ✅ Non-expiring traffic &amp; free trial<br />
+        🎁 Up to 8% recharge bonus + extra 5% on wallet top-ups<br />
+        <a href="https://ipstar.io/?referrer=ghost">Get Started with IPStar →</a>
       </td>
     </tr>
   </tbody>
@@ -214,7 +228,16 @@ Thanks to all contributors who have participated in this project!
           <br />
           <sub><b>(Havokdan)</b></sub></a>
         <br />
-        <sub><b>5634 words</b></sub>
+        <sub><b>6023 words</b></sub>
+      </td>
+      <td align="center" valign="top">
+        <a href="https://crowdin.com/profile/bovirus"><img alt="logo" style="width: 64px" src="https://crowdin-static.cf-downloads.crowdin.com/avatar/11607/medium/51d26f62d2e3824f7bbc08277fd1a885_default.png" />
+          <br />
+          <sub><b>ROBERTO BORIOTTI</b></sub>
+          <br />
+          <sub><b>(bovirus)</b></sub></a>
+        <br />
+        <sub><b>2905 words</b></sub>
       </td>
       <td align="center" valign="top">
         <a href="https://crowdin.com/profile/i0ntempest"><img alt="logo" style="width: 64px" src="https://crowdin-static.cf-downloads.crowdin.com/avatar/17636930/medium/f6bf4e67c7b87221f2e7e04345f8c6b2.jpeg" />
@@ -224,23 +247,23 @@ Thanks to all contributors who have participated in this project!
         <sub><b>2351 words</b></sub>
       </td>
       <td align="center" valign="top">
-        <a href="https://crowdin.com/profile/ReM2812"><img alt="logo" style="width: 64px" src="https://crowdin-static.cf-downloads.crowdin.com/avatar/17626502/medium/8d12a395a224c0f9d5546a8e5621186c.jpg" />
-          <br />
-          <sub><b>ReM2812</b></sub></a>
-        <br />
-        <sub><b>1010 words</b></sub>
-      </td>
-      <td align="center" valign="top">
         <a href="https://crowdin.com/profile/hoanghuy309"><img alt="logo" style="width: 64px" src="https://crowdin-static.cf-downloads.crowdin.com/avatar/16083826/medium/409c731780c82e349d5e2570c5c7191f.png" />
           <br />
           <sub><b>Huy Võ</b></sub>
           <br />
           <sub><b>(hoanghuy309)</b></sub></a>
         <br />
-        <sub><b>995 words</b></sub>
+        <sub><b>1384 words</b></sub>
       </td>
     </tr>
     <tr>
+      <td align="center" valign="top">
+        <a href="https://crowdin.com/profile/ReM2812"><img alt="logo" style="width: 64px" src="https://crowdin-static.cf-downloads.crowdin.com/avatar/17626502/medium/8d12a395a224c0f9d5546a8e5621186c.jpg" />
+          <br />
+          <sub><b>ReM2812</b></sub></a>
+        <br />
+        <sub><b>1010 words</b></sub>
+      </td>
       <td align="center" valign="top">
         <a href="https://crowdin.com/profile/ryuuDre"><img alt="logo" style="width: 64px" src="https://crowdin-static.cf-downloads.crowdin.com/avatar/18000817/medium/27dc57e2949e8cebf51ef86794abc1f3.png" />
           <br />
