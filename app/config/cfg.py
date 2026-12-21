@@ -281,7 +281,7 @@ class Config(QConfig):
     shouldAutoSelectBrowserPort = ConfigItem("Browser", "AutoSelectPort", True, BoolValidator())
     browserExtensionPort = RangeConfigItem("Browser", "Port", 14370, RangeValidator(1024, 65535))
     shouldDraftTakenDownload = OptionsConfigItem(
-        "Browser", "EnableRaiseWindowWhenReceiveMsg", False, OptionsValidator([False, True])
+        "Browser", "EnableRaiseWindowWhenReceiveMsg", True, OptionsValidator([False, True])
     )
     isUrlSchemeRegistered = ConfigItem("Browser", "UrlSchemeRegistered", True, BoolValidator())
 
@@ -310,6 +310,8 @@ class Config(QConfig):
         shouldShowDockIcon = ConfigItem("Personalization", "ShowDockIcon", True, BoolValidator())
         shouldShowDockSpeed = ConfigItem("Personalization", "ShowDockSpeed", True, BoolValidator())
         shouldShowMenuBarSpeed = ConfigItem("Personalization", "ShowMenuBarSpeed", True, BoolValidator())
+    else:
+        shouldShowTrayIcon = ConfigItem("Personalization", "ShowTrayIcon", True, BoolValidator())
     language = LanguageConfigItem("Personalization", "Language", "Auto", restart=True)
 
     # 软件
@@ -346,6 +348,7 @@ class Config(QConfig):
     # UI 状态
     expandedSettingGroups = ConfigItem("UI", "ExpandedSettingGroups", [], StringListValidator())
     settingGroupOrder = ConfigItem("UI", "SettingGroupOrder", [], StringListValidator())
+    isDraftPinned = ConfigItem("UI", "DraftPinned", False, BoolValidator())
 
     # 网络
     clientProfile = ConfigItem("Network", "ClientProfile", "auto", ClientProfileValidator())

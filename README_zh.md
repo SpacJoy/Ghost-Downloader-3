@@ -193,7 +193,7 @@ ghd wait tsk_0123
           <br />
           <sub><b>XiaoYouChR</b></sub></a>
         <br />
-        <sub><b>325283 words</b></sub>
+        <sub><b>326813 words</b></sub>
       </td>
       <td align="center" valign="top">
         <a href="https://crowdin.com/profile/hzzmonet"><img alt="logo" style="width: 64px" src="https://crowdin-static.cf-downloads.crowdin.com/avatar/17541058/medium/6d2519b5176d5dc224526a18f945002e.jpeg" />
@@ -229,7 +229,7 @@ ghd wait tsk_0123
           <br />
           <sub><b>(Havokdan)</b></sub></a>
         <br />
-        <sub><b>6023 words</b></sub>
+        <sub><b>6094 words</b></sub>
       </td>
       <td align="center" valign="top">
         <a href="https://crowdin.com/profile/bovirus"><img alt="logo" style="width: 64px" src="https://crowdin-static.cf-downloads.crowdin.com/avatar/11607/medium/51d26f62d2e3824f7bbc08277fd1a885_default.png" />
@@ -238,7 +238,7 @@ ghd wait tsk_0123
           <br />
           <sub><b>(bovirus)</b></sub></a>
         <br />
-        <sub><b>2905 words</b></sub>
+        <sub><b>3286 words</b></sub>
       </td>
       <td align="center" valign="top">
         <a href="https://crowdin.com/profile/i0ntempest"><img alt="logo" style="width: 64px" src="https://crowdin-static.cf-downloads.crowdin.com/avatar/17636930/medium/f6bf4e67c7b87221f2e7e04345f8c6b2.jpeg" />
@@ -254,7 +254,7 @@ ghd wait tsk_0123
           <br />
           <sub><b>(hoanghuy309)</b></sub></a>
         <br />
-        <sub><b>1384 words</b></sub>
+        <sub><b>1455 words</b></sub>
       </td>
     </tr>
     <tr>
@@ -323,7 +323,6 @@ Copyright © 2023-2026 XiaoYouChR.
 ## 引用
 
 * [aioftp](https://github.com/aio-libs/aioftp) Ftp client/server for asyncio
-* [cat-catch](https://github.com/xifangczy/cat-catch) 猫抓 浏览器资源嗅探扩展
 * [desktop-notifier](https://github.com/samschott/desktop-notifier) Python library for cross-platform desktop notifications
 * [FFmpeg](https://ffmpeg.org/) A complete, cross-platform solution to record, convert and stream audio and video
 * [Kelpie](https://github.com/XiaoYouChR/Kelpie) Ghost Downloader 的 eD2k 下载引擎
@@ -333,11 +332,11 @@ Copyright © 2023-2026 XiaoYouChR.
 * [Nuitka](https://github.com/Nuitka/Nuitka) The Python compiler
 * [PyQt-Fluent-Widgets](https://github.com/zhiyiYo/PyQt-Fluent-Widgets) 强大、可扩展、美观优雅的 Fluent Design 风格组件库
 * [PySide6](https://github.com/PySide/pyside-setup) The official Python module
-* [QuickJS-NG](https://github.com/quickjs-ng/quickjs) A small and embeddable JavaScript engine
+* [QuickJS-NG](https://github.com/quickjs-ng/quickjs) 供 YouTube 视频解析使用的嵌入式 JavaScript 引擎
 * [uvloop](https://github.com/MagicStack/uvloop) Ultra fast asyncio event loop
 * [winloop](https://github.com/Vizonex/Winloop) An alternative to uvloop for Windows
 * [wreq](https://github.com/0x676e67/wreq-python) An ergonomic Python HTTP client with TLS fingerprint emulation
-* [yt-dlp](https://github.com/yt-dlp/yt-dlp) A feature-rich command-line audio/video downloader
+* [yt-dlp](https://github.com/yt-dlp/yt-dlp) 仅用于 Ghost Downloader 的 YouTube 视频解析
 
 ## 致谢
 

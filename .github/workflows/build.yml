@@ -61,7 +61,7 @@ jobs:
       contents: read
     uses: ./.github/workflows/test.yml
     secrets:
-      ANDROID_REPO_TOKEN: ${{ secrets.ANDROID_REPO_TOKEN }}
+      EXTENSION_REPO_TOKEN: ${{ secrets.EXTENSION_REPO_TOKEN }}
 
   prepare:
     needs: [test]
@@ -404,11 +404,12 @@ jobs:
           curl -fL "https://github.com/sisong/HDiffPatch/releases/download/v5.1.3/hdiffpatch_v5.1.3_bin_macos.zip" -o hdiffpatch.zip
           unzip -q hdiffpatch.zip
 
-      - name: Remove problematic brew libs
+      - name: Hide problematic brew openssl libs
         if: ${{ matrix.openssl_workaround == 'true' }}
         run: |
-          brew remove --force --ignore-dependencies openssl@3
-          brew cleanup openssl@3
+          # Homebrew curl 依赖 openssl@3 动态库且 Intel 已停止提供 bottle，仅临时移出避免 Nuitka 误链接
+          if [ -d /usr/local/Cellar/openssl@3 ]; then mv /usr/local/Cellar/openssl@3 /tmp/openssl@3-cellar; fi
+          if [ -L /usr/local/opt/openssl@3 ] || [ -e /usr/local/opt/openssl@3 ]; then mv /usr/local/opt/openssl@3 /tmp/openssl@3-opt; fi
 
       - name: Set up uv
         uses: astral-sh/setup-uv@v10.3.0
@@ -489,10 +490,11 @@ jobs:
           codesign --verify --deep --strict "dist/Ghost Downloader.app"
           echo "Signing complete."
 
-      - name: Reinstall openssl libs
+      - name: Restore brew openssl libs
         if: ${{ matrix.openssl_workaround == 'true' }}
         run: |
-          brew install openssl@3
+          if [ -d /tmp/openssl@3-cellar ]; then mv /tmp/openssl@3-cellar /usr/local/Cellar/openssl@3; fi
+          if [ -L /tmp/openssl@3-opt ] || [ -e /tmp/openssl@3-opt ]; then mv /tmp/openssl@3-opt /usr/local/opt/openssl@3; fi
 
       - name: Install DMG tooling
         run: |
@@ -877,12 +879,6 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
-      - uses: actions/checkout@v7
-        with:
-          repository: XiaoYouChR/Ghost-Downloader-Android
-          token: ${{ secrets.ANDROID_REPO_TOKEN }}
-          path: android
-
       - uses: actions/setup-python@v7
         with:
           python-version: '3.14'
@@ -919,12 +915,6 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
-      - uses: actions/checkout@v7
-        with:
-          repository: XiaoYouChR/Ghost-Downloader-Android
-          token: ${{ secrets.ANDROID_REPO_TOKEN }}
-          path: android
-
       - uses: actions/setup-python@v7
         with:
           python-version: '3.14'
@@ -946,12 +936,6 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v7
-
-      - uses: actions/checkout@v7
-        with:
-          repository: XiaoYouChR/Ghost-Downloader-Android
-          token: ${{ secrets.ANDROID_REPO_TOKEN }}
-          path: android
 
       - uses: actions/checkout@v7
         with:
@@ -979,12 +963,6 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
-      - uses: actions/checkout@v7
-        with:
-          repository: XiaoYouChR/Ghost-Downloader-Android
-          token: ${{ secrets.ANDROID_REPO_TOKEN }}
-          path: android
-
       - name: Fetch pre-built binaries
         working-directory: android/build-scripts
         run: ./fetch_android_libs.sh
@@ -1004,12 +982,6 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v7
-
-      - uses: actions/checkout@v7
-        with:
-          repository: XiaoYouChR/Ghost-Downloader-Android
-          token: ${{ secrets.ANDROID_REPO_TOKEN }}
-          path: android
 
       - name: Free disk space
         run: |

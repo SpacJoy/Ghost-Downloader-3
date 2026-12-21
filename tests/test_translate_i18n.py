@@ -183,14 +183,16 @@ def test_update_browser_preserves_existing_and_copies_placeholders(tmp_path: Pat
         }
     }
 
+    initGitRepo(tmp_path, {"README.md": "main repo"})
+    extensionRepo = tmp_path / "extension"
     initGitRepo(
-        tmp_path,
+        extensionRepo,
         {
-            "browser_extension/app/public/_locales/zh_CN/messages.json": json.dumps(sourceJson, ensure_ascii=False),
-            "browser_extension/app/public/_locales/en/messages.json": json.dumps(gitEn, ensure_ascii=False),
+            "public/_locales/zh_CN/messages.json": json.dumps(sourceJson, ensure_ascii=False),
+            "public/_locales/en/messages.json": json.dumps(gitEn, ensure_ascii=False),
         },
     )
-    crowdinFile = tmp_path / "browser_extension/app/public/_locales/en/messages.json"
+    crowdinFile = extensionRepo / "public/_locales/en/messages.json"
     crowdinFile.write_text(json.dumps(crowdinEn, ensure_ascii=False), encoding="utf-8")
 
     def fakeTranslate(system: str, user: str) -> str:
@@ -217,7 +219,7 @@ def test_update_browser_preserves_existing_and_copies_placeholders(tmp_path: Pat
     }
 
 
-def test_update_android_keeps_plurals_restores_subrepo_git_and_escapes_safely(tmp_path: Path):
+def test_update_android_keeps_plurals_restores_git_and_escapes_safely(tmp_path: Path):
     sourceXml = """\
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
@@ -257,16 +259,15 @@ def test_update_android_keeps_plurals_restores_subrepo_git_and_escapes_safely(tm
     </plurals>
 </resources>
 """
-    initGitRepo(tmp_path, {"README.md": "main repo"})
-    androidRepo = tmp_path / "android"
     initGitRepo(
-        androidRepo,
+        tmp_path,
         {
-            "app/src/main/res/values/strings.xml": sourceXml,
-            "app/src/main/res/values-en/strings.xml": gitEnXml,
+            "README.md": "main repo",
+            "android/app/src/main/res/values/strings.xml": sourceXml,
+            "android/app/src/main/res/values-en/strings.xml": gitEnXml,
         },
     )
-    crowdinFile = androidRepo / "app/src/main/res/values-en/strings.xml"
+    crowdinFile = tmp_path / "android/app/src/main/res/values-en/strings.xml"
     crowdinFile.write_text(crowdinEnXml, encoding="utf-8")
 
     def fakeTranslate(system: str, user: str) -> str:

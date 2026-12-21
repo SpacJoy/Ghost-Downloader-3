@@ -32,11 +32,6 @@ output/
 # 忽略本地 Python 环境
 .venv/
 
-# 忽略浏览器扩展依赖与构建产物
-browser_extension/app/node_modules/
-browser_extension/chromium/
-browser_extension/firefox/
-
 .playwright-mcp
 *.jks
 *.keystore
@@ -47,6 +42,9 @@ browser_extension/firefox/
 
 # Android 是独立的私有仓库
 /android/
+
+# 浏览器扩展是独立的私有仓库
+/extension/
 
 # CodeGraph 本地索引
 /.codegraph/

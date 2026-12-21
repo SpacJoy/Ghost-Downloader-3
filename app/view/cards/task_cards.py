@@ -460,11 +460,11 @@ class TaskCard(CardWidget):
         menu.addSeparator()
 
         copyUrl = Action(FluentIcon.COPY, self.tr("复制下载链接"), self)
-        copyUrl.triggered.connect(lambda: QApplication.instance().clipboardListener.setUrls([self._task.url]))
+        copyUrl.triggered.connect(lambda: QApplication.instance().clipboardListener.setText(self._task.url))
         menu.addAction(copyUrl)
 
         if self._task.canEdit and self._task.status != TaskStatus.COMPLETED:
-            edit = Action(FluentIcon.EDIT, self.tr("编辑任务参数..."), self)
+            edit = Action(FluentIcon.SETTING, self.tr("编辑任务参数..."), self)
             edit.triggered.connect(self._onEditClicked)
             menu.addAction(edit)
 

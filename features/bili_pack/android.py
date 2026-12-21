@@ -25,14 +25,12 @@ if TYPE_CHECKING:
 UI_CLASS = "com.xychr.ghostdownloader.features.bili_pack.BilibiliUi"
 
 
-def qualityOptions() -> list[dict[str, int | str]]:
-    from .config import QUALITY_VALUES, QUALITY_LABELS
-    return [{"value": v, "label": l} for v, l in zip(QUALITY_VALUES, QUALITY_LABELS)]
-
-
-def audioQualityOptions() -> list[dict[str, int | str]]:
-    from .config import AUDIO_QUALITY_VALUES, AUDIO_QUALITY_LABELS
-    return [{"value": v, "label": l} for v, l in zip(AUDIO_QUALITY_VALUES, AUDIO_QUALITY_LABELS)]
+def settingOptions() -> dict[str, list[dict[str, int | str]]]:
+    from .config import AUDIO_QUALITY_LABELS, AUDIO_QUALITY_VALUES, QUALITY_LABELS, QUALITY_VALUES
+    return {
+        "qualities": [{"value": v, "label": l} for v, l in zip(QUALITY_VALUES, QUALITY_LABELS)],
+        "audioQualities": [{"value": v, "label": l} for v, l in zip(AUDIO_QUALITY_VALUES, AUDIO_QUALITY_LABELS)],
+    }
 
 
 QR_STATUS = {
@@ -63,16 +61,21 @@ def init(pack: BilibiliPack) -> dict[str, Signal]:
     return {"accountState": _account.accountChanged, "qrState": _account.qrStateChanged}
 
 
-def taskFields(task: BilibiliTask) -> dict[str, str | bool]:
-    return {
-        "fileSelectKind": "videos" if task.hasManyVideos else "pages",
+def taskFields(task: BilibiliTask) -> dict[str, Any]:
+    fields: dict[str, Any] = {
+        "fileSelectLabel": N("BilibiliDraftCard", "选择视频") if task.hasManyVideos else N("BilibiliDraftCard", "选择分P"),
         "canSelectFiles": task.canSelectFiles,
     }
+    if task.hasManyVideos and task.files and len(task.files) > 1:
+        selected, total = task.videoCounts()
+        fields["packFields"] = {"selectedVideos": selected, "totalVideos": total}
+    return fields
 
 
 def fileFields(task: BilibiliTask) -> dict[int, dict[str, int]]:
     return {
         page.index: {
+            "duration": int(getattr(page, "_duration", 0)),
             "startTime": page.startTime,
             "endTime": page.endTime,
         }
@@ -83,7 +86,11 @@ def fileFields(task: BilibiliTask) -> dict[int, dict[str, int]]:
 def applyFileEdits(task: BilibiliTask, edits: dict) -> None:
     from .task import setTimeRanges
 
-    trim = {int(i): (v[0], v[1]) for i, v in (edits.get("trim") or {}).items()}
+    trim = {
+        int(i): (int(fields.get("startTime") or 0), int(fields.get("endTime") or 0))
+        for i, fields in (edits.get("packFields") or {}).items()
+        if "startTime" in fields or "endTime" in fields
+    }
     if trim:
         setTimeRanges(task.files or [], trim)
     for index, name in (edits.get("titles") or {}).items():
@@ -121,46 +128,65 @@ def draftFields(task: BilibiliTask) -> dict:
 
     tracks = activeTracks(task)
     page = task.files[0] if task.canSelectFiles and task.files and len(task.files) == 1 else None
+    controls: list[dict] = [
+        {
+            "id": "video",
+            "title": N("TrackBar", "视频"),
+            "value": currentVideoTier(task) if task.isVideoEnabled else "",
+            "options": toDraftOptions(videoTiers(task)),
+            "isOptional": bool(tracks - {"video"}),
+        },
+        {
+            "id": "audio",
+            "title": N("TrackBar", "音频"),
+            "value": currentAudioTier(task) if task.isAudioEnabled else "",
+            "options": toDraftOptions(audioTiers(task)),
+            "isOptional": bool(tracks - {"audio"}),
+        },
+        {
+            "id": "danmaku",
+            "title": N("BilibiliDraftCard", "弹幕"),
+            "value": task.danmakuFormat,
+            "options": toDraftOptions(DANMAKU_OPTIONS),
+            "isOptional": bool(tracks - {"danmaku"}),
+        },
+    ]
+    subtitles = subtitleChoices(task, "{auto}") if task.hasMedia else []
+    if subtitles:
+        controls.append({
+            "id": "subtitles",
+            "title": N("TrackBar", "字幕"),
+            "values": list(task.subtitleLanguages),
+            "options": toDraftOptions(subtitles, auto=N("BilibiliDraftCard", "（自动生成）")),
+            "isMultiple": True,
+            "isOptional": True,
+        })
+    if task.coverUrl:
+        controls.append({
+            "id": "cover",
+            "title": N("TrackBar", "封面"),
+            "value": "1" if task.isCoverEnabled else "",
+            "isToggle": True,
+            "isOptional": bool(tracks - {"cover"}),
+        })
     return {
-        "controls": [
-            {
-                "id": "video",
-                "title": N("TrackBar", "视频"),
-                "value": currentVideoTier(task) if task.isVideoEnabled else "",
-                "options": toDraftOptions(videoTiers(task)),
-                "isOptional": bool(tracks - {"video"}),
-            },
-            {
-                "id": "audio",
-                "title": N("TrackBar", "音频"),
-                "value": currentAudioTier(task) if task.isAudioEnabled else "",
-                "options": toDraftOptions(audioTiers(task)),
-                "isOptional": bool(tracks - {"audio"}),
-            },
-            {
-                "id": "danmaku",
-                "title": N("BilibiliDraftCard", "弹幕"),
-                "value": task.danmakuFormat,
-                "options": toDraftOptions(DANMAKU_OPTIONS),
-                "isOptional": bool(tracks - {"danmaku"}),
-            },
-        ],
-        "isCoverEnabled": task.isCoverEnabled,
-        "hasCover": bool(task.coverUrl),
-        "subtitles": toDraftOptions(
-            subtitleChoices(task, "{auto}"), auto=N("BilibiliDraftCard", "（自动生成）"),
-        ) if task.hasMedia else [],
-        "subtitleLanguages": list(task.subtitleLanguages),
-        "duration": page._duration if page else 0,
-        "startTime": page.startTime if page else 0,
-        "endTime": page.endTime if page else 0,
-        "hasPreview": bool(page and page.cid),
+        "canSelectFiles": task.canSelectFiles,
+        "packFields": {
+            "controls": controls,
+            "duration": page._duration if page else 0,
+            "startTime": page.startTime if page else 0,
+            "endTime": page.endTime if page else 0,
+            "hasPreview": bool(page and page.cid),
+        },
     }
 
 
 def setControl(task: BilibiliTask, controlId: str, value: str) -> None:
-    if controlId not in {"video", "audio", "danmaku", "cover"}:
+    if controlId not in {"video", "audio", "danmaku", "cover", "subtitles"}:
         raise ValueError(f"Unknown control: {controlId}")
+    if controlId == "subtitles":
+        task.setSubtitleLanguages(json.loads(value))
+        return
     if not value and not (activeTracks(task) - {controlId}):
         return
     if controlId == "video":
@@ -179,10 +205,6 @@ def setControl(task: BilibiliTask, controlId: str, value: str) -> None:
     elif controlId == "cover":
         task.isCoverEnabled = bool(value)
     task.update()
-
-
-def setSubtitles(task: BilibiliTask, languages: str) -> None:
-    task.setSubtitleLanguages([lan for lan in languages.split(",") if lan])
 
 
 def setTrim(task: BilibiliTask, startTime: int, endTime: int) -> None:
@@ -257,8 +279,9 @@ def setCookie(cookie: str) -> None:
     _account.setCookie(cookie)
 
 
-def logout() -> None:
-    _account.logout()
+async def logout() -> None:
+    shouldClear = await _account._logout()
+    _account._onLogoutDone(shouldClear)
 
 
 def startQrLogin() -> None:

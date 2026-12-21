@@ -206,16 +206,17 @@ def updateDesktop(repoFolder: Path, translate: Callable[[str, str], str] | None)
 
 
 def updateBrowser(repoFolder: Path, translate: Callable[[str, str], str] | None) -> None:
-    localesRelative = "browser_extension/app/public/_locales"
-    sourceFile = repoFolder / localesRelative / "zh_CN" / "messages.json"
+    extensionRepo = repoFolder / "extension"
+    localesRelative = "public/_locales"
+    sourceFile = extensionRepo / localesRelative / "zh_CN" / "messages.json"
     if not sourceFile.exists():
         return
 
     relativeFile = f"{localesRelative}/{BROWSER_LOCALE}/messages.json"
-    crowdinFile = repoFolder / relativeFile
+    crowdinFile = extensionRepo / relativeFile
     source = json.loads(sourceFile.read_text(encoding="utf-8"))
     crowdin = json.loads(crowdinFile.read_text(encoding="utf-8")) if crowdinFile.exists() else {}
-    gitRaw = loadGitFile(repoFolder, relativeFile)
+    gitRaw = loadGitFile(extensionRepo, relativeFile)
     git = json.loads(gitRaw) if gitRaw else {}
 
     reference: list[tuple[Message, str]] = []
@@ -275,8 +276,7 @@ def replaceAndroidElement(root: ET.Element, element: ET.Element) -> None:
 
 
 def updateAndroid(repoFolder: Path, translate: Callable[[str, str], str] | None) -> None:
-    androidRepo = repoFolder / "android"
-    resFolder = androidRepo / "app" / "src" / "main" / "res"
+    resFolder = repoFolder / "android" / "app" / "src" / "main" / "res"
     sourceFolder = resFolder / "values"
     if not sourceFolder.exists():
         return
@@ -300,7 +300,7 @@ def updateAndroid(repoFolder: Path, translate: Callable[[str, str], str] | None)
         roots[fileName] = crowdinRoot
 
         crowdinElements = parseAndroidElements(crowdinRoot)
-        gitRaw = loadGitFile(androidRepo, f"app/src/main/res/{ANDROID_FOLDER}/{fileName}")
+        gitRaw = loadGitFile(repoFolder, f"android/app/src/main/res/{ANDROID_FOLDER}/{fileName}")
         gitElements = parseAndroidElements(ET.fromstring(gitRaw) if gitRaw else None)
 
         for elem in ET.parse(sourceFolder / fileName).getroot():
