@@ -40,6 +40,14 @@
         <a href="https://ipstar.io/?referrer=ghost">Get Started with IPStar →</a>
       </td>
     </tr>
+    <tr>
+      <td align="center" valign="middle" width="346">
+        <a href="https://flewip.com/?utm_source=ghost-downloader-3&amp;utm_medium=referral&amp;utm_campaign=ghost-downloader-3"><img width="320" alt="FlewIP AD" src=".github/assets/ad/FlewIP.webp" /></a>
+      </td>
+      <td valign="middle">
+        <a href="https://flewip.com/?utm_source=ghost-downloader-3&amp;utm_medium=referral&amp;utm_campaign=ghost-downloader-3">FlewIP</a> offers a vast pool of proxy IPs across 190+ countries and regions, with residential proxies starting at just $0.18/GB and static ISP proxies at only $5/IP/month. With automatic IP rotation and sticky sessions, FlewIP helps ensure stable, high-speed downloads at lower costs for Ghost Downloader 3 users. <a href="https://flewip.com/?utm_source=ghost-downloader-3&amp;utm_medium=referral&amp;utm_campaign=ghost-downloader-3">Try it for free!</a>
+      </td>
+    </tr>
   </tbody>
 </table>
 
@@ -192,7 +200,7 @@ Thanks to all contributors who have participated in this project!
           <br />
           <sub><b>XiaoYouChR</b></sub></a>
         <br />
-        <sub><b>326813 words</b></sub>
+        <sub><b>327765 words</b></sub>
       </td>
       <td align="center" valign="top">
         <a href="https://crowdin.com/profile/hzzmonet"><img alt="logo" style="width: 64px" src="https://crowdin-static.cf-downloads.crowdin.com/avatar/17541058/medium/6d2519b5176d5dc224526a18f945002e.jpeg" />
@@ -213,6 +221,15 @@ Thanks to all contributors who have participated in this project!
         <sub><b>7621 words</b></sub>
       </td>
       <td align="center" valign="top">
+        <a href="https://crowdin.com/profile/Havokdan"><img alt="logo" style="width: 64px" src="https://crowdin-static.cf-downloads.crowdin.com/avatar/12607851/medium/a1ec7e6a771c303892d82c92015a3641_default.png" />
+          <br />
+          <sub><b>Daniel Neves</b></sub>
+          <br />
+          <sub><b>(Havokdan)</b></sub></a>
+        <br />
+        <sub><b>7620 words</b></sub>
+      </td>
+      <td align="center" valign="top">
         <a href="https://crowdin.com/profile/oocr"><img alt="logo" style="width: 64px" src="https://crowdin-static.cf-downloads.crowdin.com/avatar/18002969/medium/8dc2d6ceade5dc57fd4fccc62d874db0.jpeg" />
           <br />
           <sub><b>CHEONG-KYUN</b></sub>
@@ -220,15 +237,6 @@ Thanks to all contributors who have participated in this project!
           <sub><b>(oocr)</b></sub></a>
         <br />
         <sub><b>6913 words</b></sub>
-      </td>
-      <td align="center" valign="top">
-        <a href="https://crowdin.com/profile/Havokdan"><img alt="logo" style="width: 64px" src="https://crowdin-static.cf-downloads.crowdin.com/avatar/12607851/medium/a1ec7e6a771c303892d82c92015a3641_default.png" />
-          <br />
-          <sub><b>Daniel Neves</b></sub>
-          <br />
-          <sub><b>(Havokdan)</b></sub></a>
-        <br />
-        <sub><b>6094 words</b></sub>
       </td>
       <td align="center" valign="top">
         <a href="https://crowdin.com/profile/bovirus"><img alt="logo" style="width: 64px" src="https://crowdin-static.cf-downloads.crowdin.com/avatar/11607/medium/51d26f62d2e3824f7bbc08277fd1a885_default.png" />
@@ -240,20 +248,20 @@ Thanks to all contributors who have participated in this project!
         <sub><b>3286 words</b></sub>
       </td>
       <td align="center" valign="top">
-        <a href="https://crowdin.com/profile/i0ntempest"><img alt="logo" style="width: 64px" src="https://crowdin-static.cf-downloads.crowdin.com/avatar/17636930/medium/f6bf4e67c7b87221f2e7e04345f8c6b2.jpeg" />
-          <br />
-          <sub><b>i0ntempest</b></sub></a>
-        <br />
-        <sub><b>2351 words</b></sub>
-      </td>
-      <td align="center" valign="top">
         <a href="https://crowdin.com/profile/hoanghuy309"><img alt="logo" style="width: 64px" src="https://crowdin-static.cf-downloads.crowdin.com/avatar/16083826/medium/409c731780c82e349d5e2570c5c7191f.png" />
           <br />
           <sub><b>Huy Võ</b></sub>
           <br />
           <sub><b>(hoanghuy309)</b></sub></a>
         <br />
-        <sub><b>1455 words</b></sub>
+        <sub><b>3121 words</b></sub>
+      </td>
+      <td align="center" valign="top">
+        <a href="https://crowdin.com/profile/i0ntempest"><img alt="logo" style="width: 64px" src="https://crowdin-static.cf-downloads.crowdin.com/avatar/17636930/medium/f6bf4e67c7b87221f2e7e04345f8c6b2.jpeg" />
+          <br />
+          <sub><b>i0ntempest</b></sub></a>
+        <br />
+        <sub><b>2476 words</b></sub>
       </td>
     </tr>
     <tr>
