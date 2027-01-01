@@ -101,6 +101,17 @@ Started as a passion project to help a Bilibili creator manage resources. Now it
 > [!TIP]
 > **Arch Linux AUR support**: Community-maintained packages `ghost-downloader-bin` and `ghost-downloader-git` are now available (Maintainer: [@zxp19821005](https://github.com/zxp19821005))
 
+<!-- DIFFERENCES FROM UPSTREAM -->
+## Differences from Upstream
+
+This repository is a personal fork of [XiaoYouChR/Ghost-Downloader-3](https://github.com/XiaoYouChR/Ghost-Downloader-3). Core features follow upstream updates; the differences maintained here are:
+
+- **ABDM popup style**: Settings now include a "Popup style" option to switch between upstream's "Classic" style and "ABDM". ABDM redesigns the add-task dialog and turns task progress/completion popups into independent draggable windows (pinnable, reopenable from completed tasks), with default category selection, clipboard paste, and parse preview.
+- **Update notice**: When the app starts silently or the main window is not visible, a newly available version only sends a system notification instead of opening the main window. The main window opens with the update notice only after the notification is clicked. When the main window is already open, the notice still appears in the window.
+- **Source run and packaging scripts**: Added `scripts/run.py`, `scripts/run.ps1`, and `scripts/run.bat` for menu-driven source runs, logs, and restarts, running `uv sync` before launch and packaging. `run.ps1 -Mode package` supports a custom version number and building an Inno Setup installer.
+
+All other features, protocol support, and UI follow upstream.
+
 <!-- SCREEN SHOTS -->
 ## Screenshots
 

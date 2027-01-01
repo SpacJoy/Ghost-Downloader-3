@@ -102,6 +102,17 @@
 > [!TIP]  
 > **Arch Linux AUR 支持**：现已可通过社区维护的软件包 `ghost-downloader-bin` 和 `ghost-downloader-git` 进行安装（维护者：[@zxp19821005](https://github.com/zxp19821005)）
 
+<!-- DIFFERENCES FROM UPSTREAM -->
+## 与上游的区别
+
+本仓库是 [XiaoYouChR/Ghost-Downloader-3](https://github.com/XiaoYouChR/Ghost-Downloader-3) 的个人 Fork，日常功能跟随上游更新，额外维护以下差异：
+
+- **ABDM 弹窗风格**：设置中新增“弹窗风格”，可在上游的“经典”和“ABDM”之间切换。ABDM 风格重做了添加任务对话框，任务进度/完成窗改为独立可拖动窗口（可置顶、可在已完成任务右键重新打开），支持分类默认勾选、剪贴板粘贴与解析结果预览。
+- **更新提示**：静默启动或主窗口不可见时，检测到新版本只发送系统通知，不弹出主窗口；点击通知后才打开主窗口显示更新提示。主窗口已打开时仍在窗口内提示。
+- **本地源码启动与打包脚本**：新增 `scripts/run.py`、`scripts/run.ps1`、`scripts/run.bat`，提供菜单式启动源码/查看日志/重启，启动和打包前自动执行 `uv sync`；`run.ps1 -Mode package` 支持指定版本号与生成 Inno Setup 安装包。
+
+除以上差异外，其余功能、协议支持与界面均跟随上游。
+
 <!-- SCREEN SHOTS -->
 ## 截图
 
