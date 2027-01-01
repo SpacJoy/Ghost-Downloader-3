@@ -38,11 +38,11 @@ class Notifier:
         self._isClosed = False
         self._candidates: set[str] = set()
 
-        systemNotifier = SystemNotifier(submit)
+        self._systemNotifier = SystemNotifier(submit)
         self._doNotDisturb = createDoNotDisturb()
         self._sound = NoticeSound()
         self._sendTo: dict[NoticeStyle, Callable[[Notification], None]] = {
-            NoticeStyle.SYSTEM: systemNotifier.send,
+            NoticeStyle.SYSTEM: self._systemNotifier.send,
             NoticeStyle.OFF: self._playSound,
         }
         self._popupStack: PopupStack | None = None
@@ -64,6 +64,11 @@ class Notifier:
         if self._isClosed:
             return
         self._sendTo[cfg.noticeStyle.value](self._applySoundPolicy(notification))
+
+    def sendSystem(self, notification: Notification) -> None:
+        if self._isClosed:
+            return
+        self._systemNotifier.send(self._applySoundPolicy(notification))
 
     def request(
         self,

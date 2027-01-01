@@ -244,7 +244,7 @@ def startApp(application: Application, primaryInstance: PrimaryInstance, isSilen
         speedMeter.speedChanged.connect(lambda _: setLauncherProgress(taskService.overallProgress()))
 
     from app.platform.desktop_notification import (
-        buildClipboardRequest, buildPairRequest, buildParseFailed,
+        buildClipboardRequest, buildPairRequest, buildParseFailed, buildUpdateAvailable,
     )
     from app.view.shell.notifier_factory import createNotifier
 
@@ -280,7 +280,11 @@ def startApp(application: Application, primaryInstance: PrimaryInstance, isSilen
     from app.services.update_service import UpdateState
     def onUpdateChanged(info):
         if info.targetId == "app" and info.state == UpdateState.AVAILABLE:
-            show().onUpdateAvailable(info)
+            if window is not None and window.isVisible() and not window.isMinimized():
+                window.onUpdateAvailable(info)
+            else:
+                notifier.sendSystem(buildUpdateAvailable(
+                    info.latestVersion, lambda: show().onUpdateAvailable(info)))
         elif info.targetId != "app" and info.state == UpdateState.AVAILABLE:
             updateService.download(info.targetId)
         elif info.targetId != "app" and info.state == UpdateState.READY:

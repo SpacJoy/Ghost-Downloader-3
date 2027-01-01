@@ -127,6 +127,14 @@ def buildParseFailed(url: str, error: TaskError, activate: Callable[[], None]) -
     )
 
 
+def buildUpdateAvailable(version: str, activate: Callable[[], None]) -> Notification:
+    return Notification(
+        title=QCoreApplication.translate("Notifications", "检测到新版本"),
+        message=QCoreApplication.translate("Notifications", "最新版本: {0}").format(version),
+        on_clicked=activate,
+    )
+
+
 def buildTaskFailed(task: Task, activate: Callable[[], None]) -> Notification:
     from app.i18n import toLocalizedError
 
